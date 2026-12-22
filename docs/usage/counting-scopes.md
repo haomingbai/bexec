@@ -206,6 +206,7 @@ association or a set join-running bit triggers `std::terminate()`.
 - `counting_scope` additionally owns an `inplace_stop_source`; its token wraps
   child senders so scope stop requests are visible through `get_stop_token` to
   children. Call `request_stop()` to trigger cooperative cancellation.
+  See [task cancellation](coroutines.md#cancellation-inside-a-task) for the boundary at an awaited sender.
 
 ```cpp
 bexec::counting_scope scope;        // with cancellation support

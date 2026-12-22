@@ -135,6 +135,15 @@ value.
 `result()` rethrows an unhandled exception. If the task completed through
 `set_stopped`, it throws `bexec::task_stopped`.
 
+### Cancellation inside a task
+
+The built-in promise does not inherit the connecting receiver's scheduler or
+stop token. A stopped completion propagates up, but a scope request does
+not automatically reach a sender awaited inside a task. Pass a token by
+value for explicit checkpoints and keep its source alive. To interrupt an
+already pending operation, supply the token to that operation or use a
+promise that exposes it through its environment.
+
 ### Task Lifetime
 
 - A task waiting for a sender or child task is resumed by that operation. Do

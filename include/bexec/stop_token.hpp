@@ -400,6 +400,9 @@ inplace_stop_callback<Callback>::inplace_stop_callback(
 
   // Stop already requested: fire inline, never enters the list. The
   // destructor becomes a no-op (state_ stays nullptr).
+  // Registration may have seen the sticky bit with a relaxed read.
+  // Acquire the winning request before running user code.
+  (void)token.stop_requested();
   record_.invoke(&record_);
 }
 

@@ -29,4 +29,17 @@ TEST(basic, stop_token_registration_and_unregistration) {
   EXPECT_FALSE(source.request_stop());
 }
 
+TEST(basic, late_registration_during_notification) {
+  bexec::inplace_stop_source source;
+  int calls = 0;
+  bexec::inplace_stop_callback first{source.get_token(), [&]() noexcept {
+                                       bexec::inplace_stop_callback late{
+                                           source.get_token(),
+                                           [&]() noexcept { ++calls; }};
+                                       EXPECT_EQ(calls, 1);
+                                     }};
+  source.request_stop();
+  EXPECT_EQ(calls, 1);
+}
+
 }  // namespace bexec_tests

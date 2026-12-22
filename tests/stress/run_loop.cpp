@@ -9,6 +9,7 @@
  */
 
 #include <atomic>
+#include <barrier>
 #include <bexec/run_loop.hpp>
 #include <bexec/scheduler.hpp>
 #include <memory>
@@ -70,6 +71,27 @@ TEST(stress, run_loop_multi_producer_queue) {
   runner.join();
   EXPECT_EQ(completed.load(std::memory_order_relaxed),
             thread_count * operations_per_thread);
+}
+
+// No hang observed on x86-64. The C++20 model permits both acquire
+// checks to miss the other publication. CTest bounds a missed wakeup.
+TEST(stress, run_loop_finish_races_last_item) {
+  struct rendezvous {
+    std::barrier<>* gate;
+    void set_value() noexcept { gate->arrive_and_wait(); }
+    void set_stopped() noexcept { ADD_FAILURE(); }
+  };
+  for (int i = 0; i < stress_iterations(128); ++i) {
+    bexec::run_loop loop;
+    std::barrier gate(2);
+    auto op = bexec::connect(bexec::schedule(loop.get_scheduler()),
+                             rendezvous{&gate});
+    bexec::start(op);
+    std::thread runner([&] { loop.run(); });
+    gate.arrive_and_wait();
+    loop.finish();
+    runner.join();
+  }
 }
 
 }  // namespace bexec_tests

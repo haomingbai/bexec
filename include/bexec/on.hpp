@@ -249,7 +249,7 @@ class starts_on_sender {
 
     void start_schedule() noexcept {
       if constexpr (noexcept(bexec::connect(
-                        std::declval<schedule_sender_type>(),
+                        bexec::schedule(scheduler_),
                         std::declval<schedule_receiver_type>()))) {
         schedule_operation_.emplace_from([this]() -> schedule_operation_type {
           return bexec::connect(bexec::schedule(scheduler_),
@@ -393,7 +393,7 @@ class on_sender {
           });
           bexec::start(*source_operation_);
         } catch (...) {
-          bexec::set_error(std::move(receiver_), std::current_exception());
+          store_error(std::current_exception());
         }
       }
     }
@@ -401,7 +401,9 @@ class on_sender {
     template <class... Args>
     void store_value(Args&&... args) noexcept {
       using tuple_type = detail::decayed_tuple<Args...>;
-      if constexpr (std::is_nothrow_constructible_v<tuple_type, Args...>) {
+      // The completion wrapper also moves the materialized tuple.
+      if constexpr (std::is_nothrow_constructible_v<tuple_type, Args...> &&
+                    std::is_nothrow_move_constructible_v<tuple_type>) {
         stored_.emplace(
             std::in_place_type<detail::value_completion<tuple_type>>,
             tuple_type{std::forward<Args>(args)...});
@@ -411,8 +413,9 @@ class on_sender {
               std::in_place_type<detail::value_completion<tuple_type>>,
               tuple_type{std::forward<Args>(args)...});
         } catch (...) {
-          bexec::set_error(std::move(receiver_), std::current_exception());
-          return;
+          stored_.emplace(
+              std::in_place_type<detail::error_completion<std::exception_ptr>>,
+              std::current_exception());
         }
       }
       start_final();
@@ -421,7 +424,8 @@ class on_sender {
     template <class Error>
     void store_error(Error&& error) noexcept {
       using error_type = std::decay_t<Error>;
-      if constexpr (std::is_nothrow_constructible_v<error_type, Error>) {
+      if constexpr (std::is_nothrow_constructible_v<error_type, Error> &&
+                    std::is_nothrow_move_constructible_v<error_type>) {
         stored_.emplace(
             std::in_place_type<detail::error_completion<error_type>>,
             std::forward<Error>(error));
@@ -431,8 +435,9 @@ class on_sender {
               std::in_place_type<detail::error_completion<error_type>>,
               std::forward<Error>(error));
         } catch (...) {
-          bexec::set_error(std::move(receiver_), std::current_exception());
-          return;
+          stored_.emplace(
+              std::in_place_type<detail::error_completion<std::exception_ptr>>,
+              std::current_exception());
         }
       }
       start_final();
@@ -444,9 +449,9 @@ class on_sender {
     }
 
     void start_final() noexcept {
-      if constexpr (noexcept(bexec::connect(
-                        std::declval<final_schedule_sender_type>(),
-                        std::declval<final_receiver_type>()))) {
+      if constexpr (noexcept(
+                        bexec::connect(bexec::schedule(final_scheduler_),
+                                       std::declval<final_receiver_type>()))) {
         final_operation_.emplace_from([this]() -> final_operation_type {
           return bexec::connect(bexec::schedule(final_scheduler_),
                                 final_receiver_type{*this});

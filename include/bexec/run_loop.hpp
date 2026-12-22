@@ -291,7 +291,7 @@ class run_loop::scheduler {
  public:
   scheduler() = default;
 
-  [[nodiscard]] detail::run_loop_schedule_sender schedule() const;
+  [[nodiscard]] detail::run_loop_schedule_sender schedule() const noexcept;
 
   friend bool operator==(scheduler lhs, scheduler rhs) noexcept {
     return lhs.loop_ == rhs.loop_;
@@ -316,7 +316,7 @@ class run_loop_schedule_sender {
   using completion_signatures =
       bexec::completion_signatures<set_value_t(), set_stopped_t()>;
 
-  explicit run_loop_schedule_sender(run_loop& loop) : loop_(&loop) {}
+  explicit run_loop_schedule_sender(run_loop& loop) noexcept : loop_(&loop) {}
 
   template <class Receiver>
   class operation : public run_loop_operation_base {
@@ -359,7 +359,8 @@ class run_loop_schedule_sender {
 
 }  // namespace detail
 
-inline detail::run_loop_schedule_sender run_loop::scheduler::schedule() const {
+inline detail::run_loop_schedule_sender run_loop::scheduler::schedule()
+    const noexcept {
   return detail::run_loop_schedule_sender{*loop_};
 }
 

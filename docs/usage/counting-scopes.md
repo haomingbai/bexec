@@ -176,21 +176,29 @@ auto result = bexec::this_thread::sync_wait(scope.join());
 The receiver used with `join()` must expose `get_scheduler` through its
 environment; `this_thread::sync_wait(scope.join())` satisfies this requirement.
 
+Every association needs a release path independent of the join. In
+`when_all(std::move(work), scope.join())`, an associated operation can keep
+its association until the group is destroyed, while the group waits for
+that same association. A retained future can also keep a scope open.
+Finish the group and destroy its operations before waiting for the scope.
+
+```cpp
+bexec::simple_counting_scope s;
+auto work = bexec::associate(bexec::just(), s.get_token());
+s.close();
+(void)bexec::this_thread::sync_wait(std::move(work));
+(void)bexec::this_thread::sync_wait(s.join());
+```
+
 ### Destruction
 
-Scope destruction follows the C++26 `simple_counting_scope` /
-`counting_scope` contract. A scope that has accepted work must be closed and
-its started `join()` sender must complete before destruction; merely creating a
-join sender is not sufficient. At destruction, the only valid scope states are
-`unused`, `unused-and-closed`, and `joined`; otherwise the standard contract
-requires `std::terminate()`.
+For portable use, close a used scope and wait for its started joins to
+complete. Keep the scope alive through all calls and token uses. Tokens and
+associations borrow the scope.
 
-Scope tokens and associations do not own the scope. Do not retain or use them
-after the associated scope has been destroyed.
-
-bexec enforces this invariant with `std::terminate()` in every build
-configuration. Treat `close()` plus completion of a started `join()` as
-mandatory in every build configuration.
+For compatibility, bexec also permits destruction when the count has drained
+and no join is in progress, even if no join was started. An outstanding
+association or a set join-running bit triggers `std::terminate()`.
 
 ## `simple_counting_scope` vs `counting_scope`
 

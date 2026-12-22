@@ -54,9 +54,10 @@ using when_all_values_tuple_for_env_t =
 // Minimal stop callback shared by when_all_state and the type-level
 // stop-callback noexcept analysis below.
 struct when_all_stop_request {
-  inplace_stop_source* source;
+  void* owner;
+  void (*forward)(void*) noexcept;
 
-  void operator()() const noexcept { source->request_stop(); }
+  void operator()() const noexcept { forward(owner); }
 };
 
 // Noexcept extraction for when_all: child value/error storage plus the final
@@ -190,6 +191,21 @@ struct when_all_state {
   explicit when_all_state(Receiver recv, std::size_t count)
       : receiver(std::move(recv)), remaining(count) {}
 
+  // Count an external stop forwarder only while the group is still open.
+  // If the last child wins, its callback reset waits for this invocation.
+  static void forward_stop(void* owner) noexcept {
+    auto& s = *static_cast<when_all_state*>(owner);
+    auto n = s.remaining.load(std::memory_order_acquire);
+    while (n != 0) {
+      if (s.remaining.compare_exchange_weak(n, n + 1, std::memory_order_acq_rel,
+                                            std::memory_order_acquire)) {
+        s.stop_source.request_stop();
+        s.arrive();
+        return;
+      }
+    }
+  }
+
   bool register_stop_callback() noexcept {
     auto token = bexec::get_stop_token(bexec::get_env(receiver));
     if constexpr (std::is_same_v<stop_token_type, bexec::never_stop_token>) {
@@ -197,11 +213,11 @@ struct when_all_state {
     } else if constexpr (std::is_nothrow_constructible_v<on_stop_callback_type,
                                                          stop_token_type,
                                                          on_stop_request>) {
-      on_stop.emplace(std::move(token), on_stop_request{&stop_source});
+      on_stop.emplace(std::move(token), on_stop_request{this, &forward_stop});
       return true;
     } else {
       try {
-        on_stop.emplace(std::move(token), on_stop_request{&stop_source});
+        on_stop.emplace(std::move(token), on_stop_request{this, &forward_stop});
         return true;
       } catch (...) {
         start_error(std::current_exception());
@@ -237,9 +253,7 @@ struct when_all_state {
     // Each value slot has a single writer: the child that owns it. The
     // finishing thread synchronizes with every child through the acquire
     // half of this fetch_sub, so no lock is needed on either side.
-    if (remaining.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-      finish_one();
-    }
+    arrive();
   }
 
   template <class Error>
@@ -263,9 +277,7 @@ struct when_all_state {
       }
       stop_source.request_stop();
     }
-    if (remaining.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-      finish_one();
-    }
+    arrive();
   }
 
   void child_stopped() noexcept {
@@ -275,12 +287,12 @@ struct when_all_state {
                                          std::memory_order_acquire)) {
       stop_source.request_stop();
     }
-    if (remaining.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-      finish_one();
-    }
+    arrive();
   }
 
-  void finish_one() noexcept {
+  void arrive() noexcept {
+    if (remaining.fetch_sub(1, std::memory_order_acq_rel) != 1) return;
+
     // Only the thread whose fetch_sub brought remaining to zero gets here;
     // receiver, error, values, and on_stop are consumed exclusively by it.
     on_stop.reset();
@@ -357,7 +369,7 @@ struct when_all_state {
   enum class terminal_kind { none, error, stopped };
 
   Receiver receiver;
-  // Completion counter; the thread that brings it to zero performs the
+  // Counts children and an active external stop. Zero triggers the
   // terminal completion and is the only consumer of receiver/values/error.
   std::atomic<std::size_t> remaining;
   inplace_stop_source stop_source;

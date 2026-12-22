@@ -524,4 +524,20 @@ TEST(basic, when_all_child_value_throws) {
   EXPECT_TRUE(static_cast<bool>(state->exception));
 }
 
+TEST(basic, when_all_inline_and_sibling_stop) {
+  for (bool early : {false, true}) {
+    bexec::inplace_stop_source outer;
+    if (early) outer.request_stop();
+    stop_trace t;
+    auto op =
+        bexec::connect(bexec::when_all(until_stop{&t}, bexec::just_stopped()),
+                       stop_probe{outer.get_token(), &t});
+    bexec::start(op);
+    outer.request_stop();
+    EXPECT_FALSE(t.nested);
+    EXPECT_EQ(t.count, 1);
+    EXPECT_EQ(t.result, signal_kind::stopped);
+  }
+}
+
 }  // namespace bexec_tests

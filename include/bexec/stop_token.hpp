@@ -217,7 +217,11 @@ class inplace_stop_token;
 template <class Callback>
 class inplace_stop_callback {
  public:
-  inplace_stop_callback(const inplace_stop_token& token, Callback callback);
+  inplace_stop_callback(
+      const inplace_stop_token& token,
+      Callback callback) noexcept(std::
+                                      is_nothrow_constructible_v<
+                                          std::decay_t<Callback>, Callback&&>);
 
   inplace_stop_callback(const inplace_stop_callback&) = delete;
   inplace_stop_callback& operator=(const inplace_stop_callback&) = delete;
@@ -376,7 +380,10 @@ class inplace_stop_source {
 
 template <class Callback>
 inplace_stop_callback<Callback>::inplace_stop_callback(
-    const inplace_stop_token& token, Callback callback)
+    const inplace_stop_token& token,
+    Callback callback) noexcept(std::
+                                    is_nothrow_constructible_v<
+                                        std::decay_t<Callback>, Callback&&>)
     : callback_(std::move(callback)) {
   record_.owner = this;
   record_.invoke = &inplace_stop_callback::invoke_record;

@@ -76,6 +76,9 @@ TEST(integration, future_registration_failure) {
   bexec::simple_counting_scope s;
   auto f = bexec::spawn_future(bexec::just(), s.get_token());
   auto state = std::make_shared<shared_state>();
+  static_assert(bexec::completion_signatures_of_t<
+                    decltype(f), failing_env>::count_of<bexec::set_error_t>() ==
+                1);
   auto op = bexec::connect(std::move(f), failing_receiver{{state}});
   bexec::start(op);
   s.close();

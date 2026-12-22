@@ -629,131 +629,80 @@ class spawn_future_state {
   [[nodiscard]] result_variant& result() noexcept { return result_; }
 
   void complete() noexcept {
-    void* receiver = nullptr;
-    void (*deliver)(spawn_future_state*, void*) noexcept = nullptr;
-    bool destroy = false;
+    delivery d;
     {
       std::lock_guard lock(mutex_);
       completed_ = true;
-      if (cancelling_) {
-        return;
-      }
-      if (stopped_ || abandoned_) {
-        destroy = true;
-      } else if (consumer_ != nullptr) {
-        receiver = consumer_;
-        deliver = deliver_;
-        consumer_ = nullptr;
-      }
+      d = take_delivery_locked();
     }
-
-    if (deliver != nullptr) {
-      deliver(this, receiver);
-      destroy_self();
-    } else if (destroy) {
-      destroy_self();
-    }
+    if (d.receiver) dispatch(d);
+    release_side();  // producer
   }
 
   template <class Receiver>
   void consume(Receiver& receiver) noexcept {
-    bool deliver_result = false;
-    bool deliver_stopped = false;
+    delivery d;
     {
       std::lock_guard lock(mutex_);
-      if (completed_) {
-        deliver_result = true;
-      } else if (stopped_) {
-        deliver_stopped = true;
-      } else {
-        consumer_ = &receiver;
-        deliver_ = deliver_to_receiver<Receiver>;
-        deliver_stopped_ = deliver_stopped_to_receiver<Receiver>;
-      }
+      consumer_ = &receiver;
+      deliver_ = deliver_to_receiver<Receiver>;
+      deliver_stopped_ = deliver_stopped_to_receiver<Receiver>;
+      d = take_delivery_locked();
     }
-
-    if (deliver_result) {
-      deliver_to_receiver<Receiver>(this, &receiver);
-      destroy_self();
-    } else if (deliver_stopped) {
-      bexec::set_stopped(std::move(receiver));
-    }
+    if (d.receiver) dispatch(d);
   }
 
   void try_cancel() noexcept {
     {
       std::lock_guard lock(mutex_);
-      if (completed_ || stopped_) {
-        return;
-      }
+      if (completed_ || stopped_) return;
+      // Commit before forwarding because a child may recover synchronously.
+      stopped_ = true;
       cancelling_ = true;
     }
-
     stop_source_.request_stop();
-    finish_cancellation();
+    delivery d;
+    {
+      std::lock_guard lock(mutex_);
+      cancelling_ = false;
+      d = take_delivery_locked();
+    }
+    if (d.receiver) dispatch(d);
   }
 
   void abandon() noexcept {
-    bool destroy = false;
-    bool request_stop = false;
+    bool request;
     {
       std::lock_guard lock(mutex_);
-      if (completed_) {
-        destroy = true;
-      } else {
-        abandoned_ = true;
-        request_stop = true;
-      }
+      request = !completed_;
     }
-
-    if (request_stop) {
-      stop_source_.request_stop();
-    }
-    if (destroy) {
-      destroy_self();
-    }
+    if (request) stop_source_.request_stop();
+    release_side();  // consumer, including the entire stop request
   }
 
  private:
-  void finish_cancellation() noexcept {
+  struct delivery {
     void* receiver = nullptr;
-    void (*deliver)(spawn_future_state*, void*) noexcept = nullptr;
-    void (*deliver_stopped)(void*) noexcept = nullptr;
-    bool destroy = false;
-    {
-      std::lock_guard lock(mutex_);
-      if (!cancelling_) {
-        return;
-      }
+    bool stopped = false;
+  };
 
-      cancelling_ = false;
-      if (completed_) {
-        if (abandoned_ || stopped_) {
-          destroy = true;
-        } else if (consumer_ != nullptr) {
-          receiver = consumer_;
-          deliver = deliver_;
-          consumer_ = nullptr;
-        }
-      } else {
-        stopped_ = true;
-      }
+  delivery take_delivery_locked() noexcept {
+    if (cancelling_ || !consumer_ || (!completed_ && !stopped_)) return {};
+    return {std::exchange(consumer_, nullptr), stopped_};
+  }
 
-      if (!completed_ && consumer_ != nullptr) {
-        receiver = consumer_;
-        deliver_stopped = deliver_stopped_;
-        consumer_ = nullptr;
-      }
+  void dispatch(delivery d) noexcept {
+    // The delivery owns the consumer side through callback deregistration.
+    if (d.stopped) {
+      deliver_stopped_(d.receiver);
+    } else {
+      deliver_(this, d.receiver);
     }
+    release_side();
+  }
 
-    if (deliver != nullptr) {
-      deliver(this, receiver);
-      destroy_self();
-    } else if (deliver_stopped != nullptr) {
-      deliver_stopped(receiver);
-    } else if (destroy) {
-      destroy_self();
-    }
+  void release_side() noexcept {
+    if (released_.test_and_set(std::memory_order_acq_rel)) destroy_self();
   }
 
   template <class Receiver>
@@ -800,7 +749,8 @@ class spawn_future_state {
   void (*deliver_stopped_)(void*) noexcept {nullptr};
   bool completed_{false};
   bool stopped_{false};
-  bool abandoned_{false};
+  // Exactly one producer arrival and one consumer arrival.
+  std::atomic_flag released_ = ATOMIC_FLAG_INIT;
   bool cancelling_{false};
 };
 
@@ -847,8 +797,30 @@ class spawn_future_state_handle {
 
 template <class State>
 class spawn_future_sender {
+  struct cancel_callback {
+    State* state;
+    void operator()() const noexcept { state->try_cancel(); }
+  };
+
+  template <class Env>
+  using token_for = decltype(bexec::get_stop_token(std::declval<const Env&>()));
+
+  template <class Env>
+  static constexpr bool registration_nothrow = std::is_nothrow_constructible_v<
+      typename token_for<Env>::template callback_type<cancel_callback>,
+      token_for<Env>, cancel_callback>;
+
  public:
   using completion_signatures = typename State::completion_signatures;
+
+  template <class Self, class Env>
+  [[nodiscard]] static consteval auto get_completion_signatures() {
+    using sigs = unique_type_list_t<concat_type_lists_t<
+        completion_signatures_to_type_list_t<completion_signatures>,
+        maybe_type_list_t<!registration_nothrow<Env>,
+                          set_error_t(std::exception_ptr)>>>;
+    return completion_signatures_from_type_list_t<sigs>{};
+  }
 
   explicit spawn_future_sender(spawn_future_state_handle<State> state) noexcept
       : state_(std::move(state)) {}
@@ -861,12 +833,6 @@ class spawn_future_sender {
   template <class Receiver>
   class operation {
    private:
-    struct cancel_callback {
-      State* state;
-
-      void operator()() const noexcept { state->try_cancel(); }
-    };
-
     using stop_token_type = decltype(bexec::get_stop_token(
         bexec::get_env(std::declval<Receiver&>())));
     using stop_callback_type =
@@ -916,10 +882,24 @@ class spawn_future_sender {
     operation& operator=(operation&&) = delete;
 
     void start() noexcept {
-      State* state = state_.release();
-      stop_callback_.emplace(bexec::get_stop_token(bexec::get_env(receiver_)),
-                             cancel_callback{state});
-      state->consume(future_receiver_);
+      using env = decltype(bexec::get_env(receiver_));
+      auto arm = [this] {
+        stop_callback_.emplace(bexec::get_stop_token(bexec::get_env(receiver_)),
+                               cancel_callback{state_.get()});
+      };
+      if constexpr (registration_nothrow<env>) {
+        arm();
+      } else {
+        try {
+          arm();
+        } catch (...) {
+          auto error = std::current_exception();
+          state_ = spawn_future_state_handle<State>{};
+          bexec::set_error(std::move(receiver_), std::move(error));
+          return;
+        }
+      }
+      state_.release()->consume(future_receiver_);
     }
 
    private:

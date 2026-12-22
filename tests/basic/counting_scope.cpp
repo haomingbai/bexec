@@ -918,4 +918,27 @@ TEST(basic, counting_scope_destruction_enforces_lifecycle) {
       "");
 }
 
+TEST(basic, future_pre_stopped_registration_preserves_ready_results) {
+  for (bool ready : {false, true}) {
+    bexec::simple_counting_scope s;
+    bexec::run_loop q;
+    bexec::inplace_stop_source outer;
+    stop_trace t;
+    auto f =
+        bexec::spawn_future(bexec::schedule(q.get_scheduler()), s.get_token());
+    using env = decltype(stop_probe{}.get_env());
+    static_assert(bexec::completion_signatures_of_t<decltype(f), env>::count_of<
+                      bexec::set_error_t>() == 0);
+    q.finish();
+    if (ready) q.run();
+    outer.request_stop();
+    auto op = bexec::connect(std::move(f), stop_probe{outer.get_token(), &t});
+    bexec::start(op);
+    EXPECT_EQ(t.result, ready ? signal_kind::value : signal_kind::stopped);
+    if (!ready) q.run();
+    EXPECT_EQ(t.count, 1);
+    s.close();
+  }
+}
+
 }  // namespace bexec_tests

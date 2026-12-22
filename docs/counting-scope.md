@@ -575,20 +575,25 @@ starts only on success; otherwise it stores `set_stopped()`. A successful child
 terminal signal is stored in a `std::variant` of decayed completion tuples.
 
 The returned future sender is move-only and one-shot. Its heap state supports
-three serialized operations:
+four operations coordinated by a mutex:
 
 - `complete`: records that the child finished and delivers to a registered
   consumer, if any.
 - `consume`: registers the future receiver, or immediately delivers an already
   stored result.
 - `abandon`: requests stop through the future state's internal stop source if
-  the child has not completed; otherwise it destroys the state.
+  the child has not completed, then releases the consumer side.
 - `try_cancel`: reacts to downstream stop by requesting child stop and
   completing a registered future receiver with `set_stopped()`.
 
 Abandoning the future does not complete the future receiver with stopped. It
 only requests stop for the child. The scope association remains held until the
 child sends its terminal signal and the future state is destroyed.
+
+The producer exits after publishing its result and any resulting delivery.
+The consumer exits after delivery and callback removal, or after abandonment
+finishes forwarding stop. The second arrival at an atomic flag destroys the
+state. Stop requests and receiver calls run outside the mutex to allow reentry.
 
 State destruction deliberately moves the association out before destroying and
 deallocating the state, so the association is released only after allocator

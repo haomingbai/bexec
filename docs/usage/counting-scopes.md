@@ -148,8 +148,12 @@ if (result) {
   still released only when the child eventually completes.
 - Abandoning the future does not complete the future receiver with stopped. It
   only requests stop for the child.
-- A stop request from the receiver connected to the returned future requests
-  stop for the child and completes that receiver with `set_stopped()`.
+- A receiver stop request wins if the child has not committed its result.
+  The future commits `set_stopped()` before forwarding stop, even if the child
+  recovers synchronously. An already committed result wins over cancellation.
+- If callback registration throws, the future abandons the child and reports
+  the exception. Environments with potentially throwing registration add
+  `set_error_t(std::exception_ptr)` to the completion signatures.
 
 ## Scope Lifecycle
 

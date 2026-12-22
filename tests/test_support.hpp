@@ -36,6 +36,60 @@ int stress_iterations(int base_iterations);
 
 enum class signal_kind { none, value, error, stopped };
 
+struct stop_trace {
+  int count = 0;
+  bool in_child = false;
+  bool nested = false;
+  signal_kind result = signal_kind::none;
+};
+struct stop_probe {
+  bexec::inplace_stop_token token;
+  stop_trace* t;
+  auto get_env() const noexcept { return bexec::env_with_stop_token{token}; }
+  void mark(signal_kind signal) noexcept {
+    ++t->count;
+    t->nested = t->in_child;
+    t->result = signal;
+  }
+  void set_value() noexcept { mark(signal_kind::value); }
+  template <class E>
+  void set_error(E&&) noexcept {
+    mark(signal_kind::error);
+  }
+  void set_stopped() noexcept { mark(signal_kind::stopped); }
+};
+
+// Only the external trace may be accessed after terminal delivery.
+struct until_stop {
+  stop_trace* t;
+  using completion_signatures =
+      bexec::completion_signatures<bexec::set_stopped_t()>;
+  template <class R>
+  struct operation {
+    stop_trace* t;
+    R r;
+    struct notify {
+      operation* self;
+      void operator()() const noexcept {
+        auto* external = self->t;
+        external->in_child = true;
+        bexec::set_stopped(std::move(self->r));
+        external->in_child = false;
+      }
+    };
+    using token =
+        decltype(bexec::get_stop_token(bexec::get_env(std::declval<R&>())));
+    std::optional<typename token::template callback_type<notify>> reg;
+    void start() noexcept {
+      reg.emplace(bexec::get_stop_token(bexec::get_env(r)), notify{this});
+    }
+  };
+  template <class R>
+  auto connect(R r) && noexcept {
+    return operation<R>{t, std::move(r), {}};
+  }
+};
+
 struct shared_state {
   signal_kind signal{signal_kind::none};
   int int_value{0};

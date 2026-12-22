@@ -101,4 +101,16 @@ TEST(integration, when_all_cross_thread_error) {
   EXPECT_EQ(state->signal, signal_kind::error);
   EXPECT_FALSE(state->exception);
 }
+TEST(integration, when_all_waits_for_internal_stop) {
+  bexec::inplace_stop_source outer;
+  stop_trace trace;
+  auto op = bexec::connect(bexec::when_all(until_stop{&trace}),
+                           stop_probe{outer.get_token(), &trace});
+  bexec::start(op);
+  outer.request_stop();
+  EXPECT_EQ(trace.count, 1);
+  EXPECT_EQ(trace.result, signal_kind::stopped);
+  EXPECT_FALSE(trace.nested);
+}
+
 }  // namespace bexec_tests

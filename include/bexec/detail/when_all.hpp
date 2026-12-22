@@ -286,8 +286,7 @@ struct when_all_state {
     on_stop.reset();
     terminal_kind final_terminal = terminal.load(std::memory_order_acquire);
     if (final_terminal == terminal_kind::error) {
-      std::optional<ErrorVariant> error_to_deliver(std::move(error));
-      deliver_error(std::move(receiver), std::move(*error_to_deliver));
+      deliver_error(std::move(receiver), std::move(*error));
     } else if (final_terminal == terminal_kind::stopped) {
       bexec::set_stopped(std::move(receiver));
     } else {
@@ -312,7 +311,10 @@ struct when_all_state {
     }
   }
 
-  static void deliver_error(Receiver recv, ErrorVariant error_value) noexcept {
+  // Bind the stored alternatives directly. A by-value argument could throw
+  // before entering the handler on the last arriving thread.
+  static void deliver_error(Receiver recv,
+                            ErrorVariant&& error_value) noexcept {
     std::visit(
         [&recv](auto& error) noexcept {
           using error_type = remove_cvref_t<decltype(error)>;
@@ -323,8 +325,8 @@ struct when_all_state {
         error_value);
   }
 
-  static void deliver_success(Receiver recv, ValuesTuple values) noexcept {
-    if constexpr (std::is_nothrow_move_constructible_v<ValuesTuple>) {
+  static void deliver_success(Receiver recv, ValuesTuple&& values) noexcept {
+    auto deliver = [&] {
       auto joined = tuple_cat_values(
           std::move(values),
           std::make_index_sequence<std::tuple_size_v<ValuesTuple>>{});
@@ -334,17 +336,12 @@ struct when_all_state {
                              std::forward<decltype(args)>(args)...);
           },
           std::move(joined));
+    };
+    if constexpr (std::is_nothrow_move_constructible_v<ValuesTuple>) {
+      deliver();
     } else {
       try {
-        auto joined = tuple_cat_values(
-            std::move(values),
-            std::make_index_sequence<std::tuple_size_v<ValuesTuple>>{});
-        std::apply(
-            [&recv](auto&&... args) noexcept {
-              bexec::set_value(std::move(recv),
-                               std::forward<decltype(args)>(args)...);
-            },
-            std::move(joined));
+        deliver();
       } catch (...) {
         bexec::set_error(std::move(recv), std::current_exception());
       }
@@ -352,7 +349,7 @@ struct when_all_state {
   }
 
   template <std::size_t... Indices>
-  static auto tuple_cat_values(ValuesTuple values,
+  static auto tuple_cat_values(ValuesTuple&& values,
                                std::index_sequence<Indices...>) {
     return std::tuple_cat(std::move(*std::get<Indices>(values))...);
   }

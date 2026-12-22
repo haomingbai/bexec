@@ -14,7 +14,7 @@
  *   A. child value storage into the per-child slot (child_value)
  *   B. child error storage into the ErrorVariant (child_error)
  *   C. final value combination (ValuesTuple move in finish_one/deliver_success)
- *   D. ErrorVariant move out of the optional (finish_one)
+ *   D. Direct error delivery from the optional (finish_one)
  *   E. stop-callback construction (register_stop_callback)
  *   F. child connect/start (start_one)
  *
@@ -108,7 +108,7 @@ struct lvalue_value_sender {
 };
 
 // Sender that passes its error as an lvalue: the error copy is nothrow, but
-// the ErrorVariant move in finish_one throws. Exercises gap D.
+// moving the stored error would throw.
 struct lvalue_error_sender {
   using completion_signatures = bexec::completion_signatures<bexec::set_error_t(
       copy_nothrow_move_throws)>;
@@ -239,13 +239,30 @@ static_assert(bexec::completion_signatures_of_t<wa_c2>::template count_of<
               "C2: throwing final value move must keep set_error");
 
 // ---------------------------------------------------------------------------
-// D. ErrorVariant move out of the optional (finish_one)
+// D. Direct error delivery from the optional (finish_one)
 // ---------------------------------------------------------------------------
 
-// D2 (throwing): error is storable via a nothrow copy, but the ErrorVariant
-// move in finish_one throws, so extraction must fail (keeps exception_ptr).
-// Without the ErrorVariant-move condition this extracts and the runtime would
-// terminate in finish_one.
+TEST(basic, when_all_catches_final_tuple_move) {
+  auto state = std::make_shared<shared_state>();
+  auto op =
+      bexec::connect(bexec::when_all(lvalue_value_sender{}, bexec::just(1)),
+                     any_receiver{state});
+  bexec::start(op);
+  ASSERT_EQ(state->signal, signal_kind::error);
+  ASSERT_TRUE(state->exception);
+  EXPECT_THROW(std::rethrow_exception(state->exception), std::runtime_error);
+}
+
+TEST(basic, when_all_binds_stored_error_without_moving) {
+  auto state = std::make_shared<shared_state>();
+  auto op =
+      bexec::connect(bexec::when_all(lvalue_error_sender{}, bexec::just(1)),
+                     any_receiver{state});
+  bexec::start(op);
+  EXPECT_EQ(state->signal, signal_kind::error);
+  EXPECT_FALSE(state->exception);
+}
+
 using wa_d2 = decltype(bexec::when_all(lvalue_error_sender{}, bexec::just(1)));
 static_assert(bexec::completion_signatures_of_t<wa_d2>::template count_of<
                   bexec::set_error_t>() >= 1,

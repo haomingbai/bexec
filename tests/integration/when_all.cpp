@@ -14,6 +14,7 @@
 #include <bexec/then.hpp>
 #include <bexec/when_all.hpp>
 #include <memory>
+#include <thread>
 
 #include "test_support.hpp"
 
@@ -40,4 +41,64 @@ TEST(integration, when_all_scheduled_pipeline) {
   EXPECT_EQ(state->int_value, 42);
 }
 
+namespace {
+struct thread_bound {
+  std::thread::id origin = std::this_thread::get_id();
+  thread_bound() = default;
+  thread_bound(thread_bound&& other) : origin(other.origin) {
+    if (origin != std::this_thread::get_id())
+      throw std::runtime_error("cross-thread move");
+  }
+};
+
+struct emit_error {
+  using completion_signatures =
+      bexec::completion_signatures<bexec::set_error_t(thread_bound)>;
+  template <class R>
+  struct operation {
+    R receiver;
+    void start() noexcept {
+      bexec::set_error(std::move(receiver), thread_bound{});
+    }
+  };
+  template <class R>
+  auto connect(R r) && noexcept {
+    return operation<R>{std::move(r)};
+  }
+};
+
+template <class Sender>
+auto finish_on_main(Sender sender, bexec::run_loop& worker) {
+  bexec::run_loop last;
+  auto state = std::make_shared<shared_state>();
+  auto op = bexec::connect(
+      bexec::when_all(std::move(sender), bexec::schedule(last.get_scheduler())),
+      any_receiver{state});
+  bexec::start(op);
+  worker.finish();
+  last.finish();
+  std::thread([&] { worker.run(); }).join();
+  EXPECT_EQ(state->signal, signal_kind::none);
+  last.run();
+  return state;
+}
+}  // namespace
+
+TEST(integration, when_all_cross_thread_value) {
+  bexec::run_loop worker;
+  auto s = bexec::schedule(worker.get_scheduler()) |
+           bexec::then([] { return thread_bound{}; });
+  auto state = finish_on_main(std::move(s), worker);
+  ASSERT_EQ(state->signal, signal_kind::error);
+  ASSERT_TRUE(state->exception);
+  EXPECT_THROW(std::rethrow_exception(state->exception), std::runtime_error);
+}
+
+TEST(integration, when_all_cross_thread_error) {
+  bexec::run_loop worker;
+  auto state = finish_on_main(
+      bexec::starts_on(worker.get_scheduler(), emit_error{}), worker);
+  EXPECT_EQ(state->signal, signal_kind::error);
+  EXPECT_FALSE(state->exception);
+}
 }  // namespace bexec_tests

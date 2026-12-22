@@ -486,8 +486,7 @@ Cancellation is checked through the receiver environment before each iteration.
 `when_all` stores operation-owned state containing:
 
 - the final receiver,
-- a remaining-child count,
-- a mutex,
+- an atomic count of pending children and active external stop forwarding,
 - an internal `inplace_stop_source`,
 - the first terminal error/stopped state,
 - an optional error `std::variant`,

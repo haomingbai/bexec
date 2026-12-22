@@ -51,3 +51,15 @@ terminates.
 `never_stop_token` is a token that never requests stop. Receivers without a
 receiver environment use it through the `empty_env` fallback. See
 [environments.md](environments.md).
+
+## Forwarding cancellation
+
+Custom tokens used with parallel groups and futures must support one-shot
+invocation and reentrant unregistration on the notifying thread. Unregistration
+on another thread must wait for an active callback to finish. If registration
+throws, no invocation may remain active or pending.
+
+When an external request reaches `when_all`, the group counts the forwarder
+until its internal stop request returns. The last participant delivers the
+result, possibly on the cancelling thread before the outer request returns.
+Keep the external source alive through that call.

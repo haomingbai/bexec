@@ -89,6 +89,8 @@ completing the receiver. Errors are delivered as their original error type;
 If the receiver environment has a stoppable token, requesting that token also
 requests stop for all child senders through the `when_all` environment.
 
+Children may [query the same receiver concurrently](environments.md#concurrent-queries).
+
 ### `when_all` vs `when_all_with_variant`
 
 Plain `when_all` requires each child sender to have at most one value completion

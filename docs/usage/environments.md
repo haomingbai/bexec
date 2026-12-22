@@ -99,3 +99,11 @@ auto same = bexec::get_stop_token(env);                // CPO shorthand
 query method on the environment. When an environment does not provide a query,
 the query tag can offer a fallback (e.g., `get_allocator` falls back to
 `std::allocator<std::byte>`).
+
+## Concurrent queries
+
+Parallel branches may call the same receiver's const `get_env()` concurrently
+and query shared objects through the returned environments. Support concurrent
+reads and synchronize writes to shared caches, counters and lazy state. Each
+branch finishes its queries before sending its terminal signal. The parent
+receiver still receives one terminal signal.

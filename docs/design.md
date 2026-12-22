@@ -246,6 +246,9 @@ auto query(bexec::get_scheduler_t) const noexcept;
 auto query(bexec::get_delegation_scheduler_t) const noexcept;
 ```
 
+Parallel children can query the same receiver concurrently. See the
+[environment contract](usage/environments.md#concurrent-queries).
+
 If a receiver has no `get_env()`, `empty_env` is used. `empty_env` answers
 `get_stop_token` with `never_stop_token` and `get_allocator` with
 `std::allocator<std::byte>`.

@@ -117,6 +117,10 @@ Schedule errors and stopped signals are forwarded to the downstream receiver.
 `on(scheduler, sender)` starts the child through the target scheduler and
 schedules final delivery back through
 `get_scheduler(get_env(receiver))`.
+Failures during source setup or value/error storage travel back as
+`std::exception_ptr`. If creating or connecting the return schedule throws,
+the current thread delivers that exception. A return schedule that completes
+with error or stopped replaces the stored result.
 
 ```cpp
 bexec::run_loop target;

@@ -13,6 +13,7 @@
  */
 
 #include <atomic>
+#include <barrier>
 #include <bexec/stop_token.hpp>
 #include <functional>
 #include <memory>
@@ -151,6 +152,28 @@ TEST(stress, stop_token_concurrent_race_regressions) {
     }
 
     EXPECT_EQ(late_callbacks.load(std::memory_order_relaxed), threads);
+  }
+}
+
+// No stale payload observed on x86-64. A relaxed stop-bit check alone
+// supplies no acquire edge for the inline callback.
+TEST(stress, stop_registration_observes_request_payload) {
+  for (int i = 0; i < stress_iterations(128); ++i) {
+    bexec::inplace_stop_source source;
+    std::atomic<int> payload{0};
+    std::barrier gate(2);
+    int seen = -1;
+    std::thread requester([&] {
+      gate.arrive_and_wait();
+      payload.store(1, std::memory_order_relaxed);
+      source.request_stop();
+    });
+    gate.arrive_and_wait();
+    bexec::inplace_stop_callback callback{
+        source.get_token(),
+        [&]() noexcept { seen = payload.load(std::memory_order_relaxed); }};
+    requester.join();
+    EXPECT_EQ(seen, 1);
   }
 }
 

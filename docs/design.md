@@ -371,6 +371,11 @@ loop queue; no `std::function` or heap allocation is needed for the scheduling
 path.
 
 `run()` blocks until `finish()` is requested and queued work has drained.
+Enqueue and finish publish before checking the waiter count. The single
+consumer registers before rechecking the queue and finish flag. These steps
+share a sequentially consistent order, so missing both publications would
+require a cycle. A visible waiter is notified under the wait mutex. All
+enqueues must happen before the single finish call.
 `sync_wait` uses a local `run_loop` and a receiver environment that answers both
 `get_scheduler` and `get_delegation_scheduler` with that loop's scheduler.
 

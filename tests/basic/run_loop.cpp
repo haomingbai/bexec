@@ -39,4 +39,15 @@ TEST(basic, run_loop_fifo_and_finish) {
   EXPECT_EQ(order, (std::vector<int>{1, 2, 3}));
 }
 
+TEST(basic, run_loop_finish_from_consumer) {
+  bexec::run_loop loop;
+  auto state = std::make_shared<shared_state>();
+  auto op = bexec::connect(bexec::schedule(loop.get_scheduler()) |
+                               bexec::then([&] { loop.finish(); }),
+                           any_receiver{state});
+  bexec::start(op);
+  loop.run();
+  EXPECT_EQ(state->signal, signal_kind::value);
+}
+
 }  // namespace bexec_tests

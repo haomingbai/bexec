@@ -97,11 +97,11 @@ class run_loop {
     producers_.fetch_add(1, std::memory_order_acq_rel);
     run_loop_state expected = run_loop_state::starting;
     if (!state_.compare_exchange_strong(expected, run_loop_state::finishing,
-                                        std::memory_order_acq_rel,
+                                        std::memory_order_seq_cst,
                                         std::memory_order_acquire)) {
       if (expected != run_loop_state::running ||
           !state_.compare_exchange_strong(expected, run_loop_state::finishing,
-                                          std::memory_order_acq_rel,
+                                          std::memory_order_seq_cst,
                                           std::memory_order_acquire)) {
         assert(false);
         producers_.fetch_sub(1, std::memory_order_acq_rel);
@@ -131,7 +131,7 @@ class run_loop {
       }
       operation.next = head;
     } while (!head_.compare_exchange_weak(head, &operation,
-                                          std::memory_order_acq_rel,
+                                          std::memory_order_seq_cst,
                                           std::memory_order_acquire));
 
     wake_one_waiter();
@@ -144,7 +144,7 @@ class run_loop {
     // parked (waiting_ == 0), notifying cannot wake anyone, so the lock and
     // the syscall-free notify are skipped entirely; see pop_all_blocking()
     // for why a waiter can never sleep unseen by waiting_.
-    if (waiting_.load(std::memory_order_acquire) == 0) {
+    if (waiting_.load(std::memory_order_seq_cst) == 0) {
       return;
     }
     std::lock_guard lock(mutex_);
@@ -152,7 +152,7 @@ class run_loop {
   }
 
   void wake_all_waiters() noexcept {
-    if (waiting_.load(std::memory_order_acquire) == 0) {
+    if (waiting_.load(std::memory_order_seq_cst) == 0) {
       return;
     }
     std::lock_guard lock(mutex_);
@@ -181,15 +181,13 @@ class run_loop {
       }
 
       std::unique_lock lock(mutex_);
-      // Register as parked before the predicate check so no producer can
-      // decide to skip a notification for a waiter that is about to sleep.
-      // If a producer skips the notify because it observed waiting_ == 0, its
-      // enqueue CAS (release) already happened-before this predicate check
-      // (acquire), which then observes the queued work and keeps the waiter
-      // out of wait(). If the producer observes waiting_ != 0, it notifies.
-      waiting_.fetch_add(1, std::memory_order_acq_rel);
+      // In the SC order, a publisher that misses this registration must
+      // have published before our predicate. Otherwise it sees the waiter
+      // and takes mutex_ before notifying. Acquire loads alone allow both
+      // parties to miss the other publication.
+      waiting_.fetch_add(1, std::memory_order_seq_cst);
       cv_.wait(lock, [this] {
-        return has_work() || state_.load(std::memory_order_acquire) ==
+        return has_work() || state_.load(std::memory_order_seq_cst) ==
                                  run_loop_state::finishing;
       });
       waiting_.fetch_sub(1, std::memory_order_release);
@@ -229,7 +227,7 @@ class run_loop {
 
   [[nodiscard]] bool has_work() const noexcept {
     detail::run_loop_operation_base* head =
-        head_.load(std::memory_order_acquire);
+        head_.load(std::memory_order_seq_cst);
     return head != nullptr && head != detail::run_loop_closed_stack();
   }
 

@@ -39,6 +39,7 @@ enum class signal_kind { none, value, error, stopped };
 struct stop_trace {
   int count = 0;
   bool in_child = false;
+  bool destroyed_inside = false;
   bool nested = false;
   signal_kind result = signal_kind::none;
 };
@@ -68,6 +69,7 @@ struct until_stop {
   struct operation {
     stop_trace* t;
     R r;
+    ~operation() { t->destroyed_inside = t->in_child; }
     struct notify {
       operation* self;
       void operator()() const noexcept {

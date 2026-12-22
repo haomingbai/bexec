@@ -11,6 +11,7 @@
 #include <bexec/counting_scope.hpp>
 #include <bexec/just.hpp>
 #include <bexec/sync_wait.hpp>
+#include <bexec/then.hpp>
 #include <tuple>
 #include <utility>
 
@@ -28,6 +29,59 @@ TEST(integration, counting_scope_spawn_future_consume_and_join) {
   scope.close();
   auto joined = bexec::this_thread::sync_wait(scope.join());
   EXPECT_TRUE(joined.has_value());
+}
+
+TEST(integration, future_cancel_precedes_synchronous_recovery) {
+  bexec::simple_counting_scope s;
+  bexec::inplace_stop_source outer;
+  stop_trace t;
+  auto f = bexec::spawn_future(until_stop{&t} | bexec::upon_stopped([] {}),
+                               s.get_token());
+  auto op = bexec::connect(std::move(f), stop_probe{outer.get_token(), &t});
+  bexec::start(op);
+  outer.request_stop();
+  EXPECT_EQ(t.result, signal_kind::stopped);
+  EXPECT_EQ(t.count, 1);
+  s.close();
+  EXPECT_TRUE(bexec::this_thread::sync_wait(s.join()));
+}
+
+TEST(integration, future_abandon_keeps_child_alive_during_stop) {
+  bexec::simple_counting_scope s;
+  stop_trace t;
+  {
+    auto f = bexec::spawn_future(until_stop{&t}, s.get_token());
+  }
+  EXPECT_FALSE(t.destroyed_inside);
+  s.close();
+  EXPECT_TRUE(bexec::this_thread::sync_wait(s.join()));
+}
+
+namespace {
+struct failing_token {
+  bool stop_requested() const noexcept { return false; }
+  template <class F>
+  struct callback_type {
+    callback_type(const failing_token&, F) { throw std::bad_alloc{}; }
+  };
+};
+struct failing_env {
+  failing_token query(bexec::get_stop_token_t) const noexcept { return {}; }
+};
+struct failing_receiver : any_receiver {
+  failing_env get_env() const noexcept { return {}; }
+};
+}  // namespace
+TEST(integration, future_registration_failure) {
+  bexec::simple_counting_scope s;
+  auto f = bexec::spawn_future(bexec::just(), s.get_token());
+  auto state = std::make_shared<shared_state>();
+  auto op = bexec::connect(std::move(f), failing_receiver{{state}});
+  bexec::start(op);
+  s.close();
+  EXPECT_TRUE(bexec::this_thread::sync_wait(s.join()));
+  ASSERT_TRUE(state->exception);
+  EXPECT_THROW(std::rethrow_exception(state->exception), std::bad_alloc);
 }
 
 }  // namespace bexec_tests

@@ -36,7 +36,8 @@ This means:
 - `stop_requested()` is thread-safe.
 - Callback registration is thread-safe relative to `request_stop()`.
 - If stop has already been requested, registration invokes the callback
-  immediately.
+  immediately. It observes writes sequenced before the winning request.
+  Other callbacks may still be running.
 - Callback invocation is one-shot.
 - Destroying a callback registration prevents future invocation if the callback
   has not already been selected for invocation.

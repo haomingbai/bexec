@@ -620,6 +620,7 @@ Atomic operations on the stop-state word:
 | `request_stop()`: final | `state.store(1)` | release | Same; the requested bit is sticky. |
 | `stop_requested()` (source and token) | `state.load` | acquire | A true result synchronizes with the release store above, so the reader also sees all writes sequenced before `request_stop()`. |
 | after invoke | `completed.store(true)` | release | Publishes "this record will not be touched again" to unregistering threads. |
+| late registration before inline invocation | `token.stop_requested()` | acquire | The sticky bit cannot revert. This read acquires the winning request even after a relaxed registration check. |
 | unregister spinner | `completed.load` | acquire | After observing true, the record is quiescent; destroying it cannot race the notifier. |
 
 Plain (non-atomic) fields and their guards:

@@ -508,6 +508,9 @@ If the first terminal state was an error, the receiver gets the stored error as
 its original error type. If it was stopped, the receiver gets `set_stopped()`.
 If all children succeed, the stored value tuples are concatenated and delivered
 as `set_value(args...)` in child order.
+The final thread constructs the combined tuple under exception handling if
+moving an element can throw. A failed move delivers `set_error(exception_ptr)`.
+The original error is forwarded directly from its slot without another move.
 
 The internal error storage remains a `std::variant` so the operation can keep
 the first error until all children finish. That variant is not the public error

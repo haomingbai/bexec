@@ -57,4 +57,45 @@ TEST(basic, on_failed_return_connection_reports_error) {
   EXPECT_TRUE(state->exception);
 }
 
+namespace {
+struct scheduler_aware_child {
+  using completion_signatures =
+      bexec::completion_signatures<bexec::set_value_t()>;
+
+  template <class Self, class Env>
+  static consteval auto get_completion_signatures() {
+    if constexpr (requires(const Env& env) { bexec::get_scheduler(env); }) {
+      return bexec::completion_signatures<bexec::set_error_t(int)>{};
+    } else {
+      return completion_signatures{};
+    }
+  }
+
+  template <class Receiver>
+  auto connect(Receiver r) const noexcept {
+    if constexpr (requires { bexec::get_scheduler(bexec::get_env(r)); }) {
+      return bexec::connect(bexec::just_error(7), std::move(r));
+    } else {
+      return bexec::connect(bexec::just(), std::move(r));
+    }
+  }
+};
+}  // namespace
+
+TEST(basic, starts_on_child_sees_the_target_scheduler) {
+  bexec::run_loop loop;
+  auto work = bexec::starts_on(loop.get_scheduler(), scheduler_aware_child{});
+  using signals =
+      bexec::completion_signatures_of_t<decltype(work), bexec::empty_env>;
+  static_assert(signals::count_of<bexec::set_value_t>() == 0);
+  static_assert(signals::count_of<bexec::set_error_t>() == 2);
+  any_receiver out;
+  auto op = bexec::connect(std::move(work), out);
+  bexec::start(op);
+  loop.finish();
+  loop.run();
+  EXPECT_EQ(out.state->signal, signal_kind::error);
+  EXPECT_FALSE(out.state->exception);
+}
+
 }  // namespace bexec_tests

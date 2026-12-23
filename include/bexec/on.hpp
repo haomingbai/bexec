@@ -41,34 +41,36 @@ template <class Scheduler>
 using schedule_sender_for_t =
     remove_cvref_t<decltype(bexec::schedule(std::declval<Scheduler&>()))>;
 
-template <class Scheduler>
-using schedule_error_signature_list_t = set_error_signatures_from_type_list_t<
-    sender_error_types_t<schedule_sender_for_t<Scheduler>>>;
+template <class Scheduler, class Env>
+using scheduled_env_t = env_with_scheduler<Scheduler, remove_cvref_t<Env>>;
 
-template <class Scheduler>
-using schedule_stopped_signature_list_t =
-    std::conditional_t<sender_sends_stopped_v<schedule_sender_for_t<Scheduler>>,
-                       type_list<set_stopped_t()>, type_list<>>;
-
-template <class Scheduler, class Sender>
+// The schedule sender sees the incoming environment. Only the child sees the
+// target scheduler added by starts_on_child_receiver.
+template <class Scheduler, class Sender, class... Env>
 struct starts_on_completion_signatures {
-  using signatures = unique_type_list_t<
-      concat_type_lists_t<completion_signatures_to_type_list_t<
-                              sender_completion_signatures_t<Sender>>,
-                          schedule_error_signature_list_t<Scheduler>,
-                          type_list<set_error_t(std::exception_ptr)>,
-                          schedule_stopped_signature_list_t<Scheduler>>>;
+  using schedule_sender = schedule_sender_for_t<Scheduler>;
+  using child =
+      sender_completion_signatures_t<Sender,
+                                     scheduled_env_t<Scheduler, Env>...>;
+  using schedule_errors = set_error_signatures_from_type_list_t<
+      sender_error_types_t<schedule_sender, Env...>>;
+  using schedule_stopped =
+      maybe_type_list_t<sender_sends_stopped_v<schedule_sender, Env...>,
+                        set_stopped_t()>;
+  using signatures = unique_type_list_t<concat_type_lists_t<
+      completion_signatures_to_type_list_t<child>, schedule_errors,
+      type_list<set_error_t(std::exception_ptr)>, schedule_stopped>>;
   using type = completion_signatures_from_type_list_t<signatures>;
 };
 
-template <class Scheduler, class Sender>
+template <class Scheduler, class Sender, class... Env>
 using starts_on_completion_signatures_t =
-    typename starts_on_completion_signatures<Scheduler, Sender>::type;
+    typename starts_on_completion_signatures<Scheduler, Sender, Env...>::type;
 
 template <class Operation, class Receiver>
 class starts_on_schedule_receiver {
  public:
-  using env_type = decltype(bexec::get_env(std::declval<Receiver&>()));
+  using env_type = receiver_env_t<Receiver>;
 
   explicit starts_on_schedule_receiver(Operation& operation)
       : operation_(&operation) {}
@@ -94,9 +96,7 @@ class starts_on_schedule_receiver {
 template <class Operation, class Receiver, class Scheduler>
 class starts_on_child_receiver {
  public:
-  using env_type =
-      bexec::env_with_scheduler<Scheduler, decltype(bexec::get_env(
-                                               std::declval<Receiver&>()))>;
+  using env_type = scheduled_env_t<Scheduler, receiver_env_t<Receiver>>;
 
   explicit starts_on_child_receiver(Operation& operation)
       : operation_(&operation) {}
@@ -130,26 +130,27 @@ template <class Receiver>
 using receiver_scheduler_t = remove_cvref_t<decltype(bexec::get_scheduler(
     bexec::get_env(std::declval<Receiver&>())))>;
 
-template <class Scheduler, class Sender>
+template <class Scheduler, class Sender, class... Env>
 struct on_completion_signatures {
+  // on_child_receiver also supplies the target scheduler to the entire
+  // starts_on operation, including its schedule sender.
   using source_completions =
-      starts_on_completion_signatures_t<Scheduler, Sender>;
+      starts_on_completion_signatures_t<Scheduler, Sender,
+                                        scheduled_env_t<Scheduler, Env>...>;
   using signatures = unique_type_list_t<concat_type_lists_t<
       completion_signatures_to_type_list_t<source_completions>,
       type_list<set_error_t(std::exception_ptr), set_stopped_t()>>>;
   using type = completion_signatures_from_type_list_t<signatures>;
 };
 
-template <class Scheduler, class Sender>
+template <class Scheduler, class Sender, class... Env>
 using on_completion_signatures_t =
-    typename on_completion_signatures<Scheduler, Sender>::type;
+    typename on_completion_signatures<Scheduler, Sender, Env...>::type;
 
 template <class Operation, class Receiver, class Scheduler>
 class on_child_receiver {
  public:
-  using env_type =
-      bexec::env_with_scheduler<Scheduler, decltype(bexec::get_env(
-                                               std::declval<Receiver&>()))>;
+  using env_type = scheduled_env_t<Scheduler, receiver_env_t<Receiver>>;
 
   explicit on_child_receiver(Operation& operation) : operation_(&operation) {}
 
@@ -177,7 +178,7 @@ class on_child_receiver {
 template <class Operation, class Receiver>
 class on_final_receiver {
  public:
-  using env_type = decltype(bexec::get_env(std::declval<Receiver&>()));
+  using env_type = receiver_env_t<Receiver>;
 
   explicit on_final_receiver(Operation& operation) : operation_(&operation) {}
 
@@ -209,6 +210,11 @@ class starts_on_sender {
  public:
   using completion_signatures =
       detail::starts_on_completion_signatures_t<Scheduler, Sender>;
+
+  template <class Self, class Env>
+  [[nodiscard]] static consteval auto get_completion_signatures() {
+    return detail::starts_on_completion_signatures_t<Scheduler, Sender, Env>{};
+  }
 
   template <class SchedulerArg, class SenderArg>
     requires std::constructible_from<Scheduler, SchedulerArg> &&
@@ -330,6 +336,11 @@ class on_sender {
   using completion_signatures =
       detail::on_completion_signatures_t<Scheduler, Sender>;
 
+  template <class Self, class Env>
+  [[nodiscard]] static consteval auto get_completion_signatures() {
+    return detail::on_completion_signatures_t<Scheduler, Sender, Env>{};
+  }
+
   template <class SchedulerArg, class SenderArg>
     requires std::constructible_from<Scheduler, SchedulerArg> &&
                  std::constructible_from<Sender, SenderArg>
@@ -355,8 +366,9 @@ class on_sender {
     using final_operation_type =
         decltype(bexec::connect(std::declval<final_schedule_sender_type>(),
                                 std::declval<final_receiver_type>()));
-    using completion_variant = detail::completion_variant_t<
-        typename source_sender_type::completion_signatures>;
+    using source_completions = bexec::completion_signatures_of_t<
+        source_sender_type, typename source_receiver_type::env_type>;
+    using completion_variant = detail::completion_variant_t<source_completions>;
 
     operation(Scheduler scheduler, Sender sender, Receiver receiver)
         : target_scheduler_(std::move(scheduler)),

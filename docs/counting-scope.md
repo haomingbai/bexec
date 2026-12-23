@@ -574,26 +574,35 @@ order. Its future state connects the wrapped child, attempts association, and
 starts only on success; otherwise it stores `set_stopped()`. A successful child
 terminal signal is stored in a `std::variant` of decayed completion tuples.
 
-The returned future sender is move-only and one-shot. Its heap state supports
-four operations coordinated by a mutex:
+The returned future sender is move-only and one-shot. Three decisions govern
+its shared state.
 
-- `complete`: records that the child finished and delivers to a registered
-  consumer, if any.
-- `consume`: registers the future receiver, or immediately delivers an already
-  stored result.
-- `abandon`: requests stop through the future state's internal stop source if
-  the child has not completed, then releases the consumer side.
-- `try_cancel`: reacts to downstream stop by requesting child stop and
-  completing a registered future receiver with `set_stopped()`.
+**Which result wins?** The mutex serializes two possible transitions out of
+`pending`. If the child commits its result first, later cancellation preserves
+it. Otherwise cancellation wins before the stop request runs, even if the
+child recovers synchronously and produces a value.
 
-Abandoning the future does not complete the future receiver with stopped. It
-only requests stop for the child. The scope association remains held until the
-child sends its terminal signal and the future state is destroyed.
+```mermaid
+stateDiagram-v2
+    [*] --> pending
+    pending --> child: complete publishes the stored child result
+    pending --> forwarding_stop: try_cancel commits cancellation
+    forwarding_stop --> stopped: internal request_stop returns
+```
 
-The producer exits after publishing its result and any resulting delivery.
-The consumer exits after delivery and callback removal, or after abandonment
-finishes forwarding stop. The second arrival at an atomic flag destroys the
-state. Stop requests and receiver calls run outside the mutex to allow reentry.
+**Who delivers?** The consumer registers its stop callback before publishing
+the receiver. Registration may call back inline and then throw. On failure,
+the handle abandons its claim and reports the exception to the receiver.
+On success, the first thread to find both a registered receiver and a final
+outcome (`child` or `stopped`) takes the receiver under the mutex. It removes
+the callback and delivers outside the lock. An empty claim never accesses the
+state again on behalf of the consumer.
+
+**Who releases the state?** The producer exits after the child finishes and
+any delivery it claimed returns. The consumer exits after delivery, or after
+abandonment finishes requesting stop. A cancelled future may report stopped
+while the child is still running. Both sides must exit, in either order,
+before the second arrival at the atomic flag can reclaim the state.
 
 State destruction deliberately moves the association out before destroying and
 deallocating the state, so the association is released only after allocator

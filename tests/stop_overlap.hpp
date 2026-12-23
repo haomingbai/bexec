@@ -103,18 +103,24 @@ void check_destroy_on_stop(Sender work, stop_window& window, Trigger trigger) {
   EXPECT_FALSE(parent);
 }
 
+// Both abandoning a future and requesting stop can synchronously enter
+// the child's callback. Keep it on the stack until completion returns.
+template <class Request>
+void complete_during_stop(stop_window& window, Request request) {
+  std::jthread cancel(std::move(request));
+  const bool entered = window.entered.try_acquire_for(std::chrono::seconds(5));
+  if (!entered) window.resume.release();
+  ASSERT_TRUE(entered) << "internal stop callback did not run";
+  window.complete_child();
+  EXPECT_EQ(window.deliveries.load(), 0);
+  EXPECT_FALSE(window.child_destroyed.load());
+  window.resume.release();
+}
+
 template <class Sender>
 void check_stop_overlap(Sender work, stop_window& window) {
   check_destroy_on_stop(std::move(work), window, [&](auto& outer) {
-    std::jthread cancel([&] { outer.request_stop(); });
-    const bool entered =
-        window.entered.try_acquire_for(std::chrono::seconds(5));
-    if (!entered) window.resume.release();
-    ASSERT_TRUE(entered) << "internal stop callback did not run";
-    window.complete_child();
-    EXPECT_EQ(window.deliveries.load(), 0);
-    EXPECT_FALSE(window.child_destroyed.load());
-    window.resume.release();
+    complete_during_stop(window, [&] { outer.request_stop(); });
   });
   EXPECT_TRUE(window.child_destroyed.load());
 }

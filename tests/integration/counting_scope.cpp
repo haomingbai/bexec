@@ -12,6 +12,7 @@
 #include <bexec/just.hpp>
 #include <bexec/sync_wait.hpp>
 #include <bexec/then.hpp>
+#include <optional>
 #include <tuple>
 #include <utility>
 
@@ -67,6 +68,18 @@ TEST(integration, future_abandon_keeps_child_alive_during_stop) {
   EXPECT_FALSE(t.destroyed_inside);
   s.close();
   EXPECT_TRUE(bexec::this_thread::sync_wait(s.join()));
+}
+
+TEST(integration, future_abandon_overlaps_child_completion) {
+  bexec::simple_counting_scope scope;
+  stop_window window;
+  std::optional future{
+      bexec::spawn_future(paused_stop_child{window}, scope.get_token())};
+
+  complete_during_stop(window, [&] { future.reset(); });
+  EXPECT_TRUE(window.child_destroyed.load());
+  scope.close();
+  EXPECT_TRUE(bexec::this_thread::sync_wait(scope.join()));
 }
 
 TEST(integration, future_registration_failure) {

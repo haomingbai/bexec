@@ -110,13 +110,19 @@ starts the child sender on that execution resource.
 auto s = bexec::starts_on(loop.get_scheduler(), bexec::just(7));
 ```
 
-Schedule errors and stopped signals are forwarded to the downstream receiver.
+The schedule sender sees the downstream environment. The child sees the target
+scheduler and inherits other queries, including the stop token. If scheduling
+fails or stops, the receiver gets that signal and the child never starts.
 
 ### `on`
 
 `on(scheduler, sender)` starts the child through the target scheduler and
 schedules final delivery back through
 `get_scheduler(get_env(receiver))`.
+The stored result includes all completions available in the target environment.
+For instance, a future's registration error can enable an `upon_error` handler
+whose value type differs from the original success type.
+
 Failures during source setup or value/error storage travel back as
 `std::exception_ptr`. If creating or connecting the return schedule throws,
 the current thread delivers that exception. A return schedule that completes

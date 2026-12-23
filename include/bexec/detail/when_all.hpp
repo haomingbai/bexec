@@ -13,6 +13,7 @@
 #ifndef BEXEC_INCLUDE_BEXEC_DETAIL_WHEN_ALL_HPP_
 #define BEXEC_INCLUDE_BEXEC_DETAIL_WHEN_ALL_HPP_
 
+#include <atomic>
 #include <bexec/detail/config.hpp>
 #include <bexec/detail/manual_lifetime.hpp>
 #include <bexec/detail/type_traits.hpp>
@@ -21,7 +22,6 @@
 #include <bexec/receiver.hpp>
 #include <bexec/sender.hpp>
 #include <exception>
-#include <mutex>
 #include <optional>
 #include <tuple>
 #include <type_traits>
@@ -65,10 +65,9 @@ inline constexpr bool when_all_registration_nothrow_v =
         typename Token::template callback_type<when_all_stop_request>, Token,
         when_all_stop_request>;
 
-// Noexcept extraction for when_all: child value/error storage plus the final
-// value deliver (tuple_cat move) must all be nothrow before exception_ptr is
-// omitted from the error set. stop-token callback construction depends on the
-// receiver environment and is intentionally not analysed here.
+// Without an environment, consider only storage and final tuple assembly.
+// The environment-aware query below also accounts for registration and
+// child connection errors.
 template <class... Senders>
 struct when_all_nothrow_extraction {
   static constexpr bool values_nothrow =
@@ -183,8 +182,9 @@ using when_all_completion_signatures_for_env_t =
                                                     Senders...>::type;
 
 template <class Receiver, class ErrorVariant, class ValuesTuple,
-          bool SendsValue, class SenderTuple>
+          bool SendsValue>
 struct when_all_state {
+  enum class terminal_kind { none, error, stopped };
   using on_stop_request = when_all_stop_request;
 
   using stop_token_type = remove_cvref_t<decltype(bexec::get_stop_token(
@@ -195,19 +195,28 @@ struct when_all_state {
   explicit when_all_state(Receiver recv, std::size_t count)
       : receiver(std::move(recv)), remaining(count) {}
 
-  // Count an external stop forwarder only while the group is still open.
-  // If the last child wins, its callback reset waits for this invocation.
+  // A child that requests stop already owns a count until it calls arrive().
+  // An external callback needs its own: request_stop() can finish every child
+  // inline, and the receiver may destroy this state as soon as we deliver.
   static void forward_stop(void* owner) noexcept {
-    auto& s = *static_cast<when_all_state*>(owner);
-    auto n = s.remaining.load(std::memory_order_acquire);
-    while (n != 0) {
-      if (s.remaining.compare_exchange_weak(n, n + 1, std::memory_order_acq_rel,
-                                            std::memory_order_acquire)) {
-        s.stop_source.request_stop();
-        s.arrive();
-        return;
+    auto& state = *static_cast<when_all_state*>(owner);
+    if (!state.try_add_forwarder()) return;
+    state.stop_source.request_stop();
+    state.arrive();
+  }
+
+  bool try_add_forwarder() noexcept {
+    // Never revive zero. If the last child won, its on_stop.reset() waits
+    // for this callback to return before delivering the result.
+    auto count = remaining.load(std::memory_order_acquire);
+    while (count != 0) {
+      if (remaining.compare_exchange_weak(count, count + 1,
+                                          std::memory_order_acq_rel,
+                                          std::memory_order_acquire)) {
+        return true;
       }
     }
+    return false;
   }
 
   bool register_stop_callback() noexcept {
@@ -222,24 +231,17 @@ struct when_all_state {
         on_stop.emplace(std::move(token), on_stop_request{this, &forward_stop});
         return true;
       } catch (...) {
-        start_error(std::current_exception());
+        // No children have started. Report directly without joining the group.
+        Receiver out(std::move(receiver));
+        bexec::set_error(std::move(out), std::current_exception());
         return false;
       }
     }
   }
 
-  // Called only from start() before any child has been started, so there is
-  // no concurrent completion and no synchronization is required.
-  void start_error(std::exception_ptr error_value) noexcept {
-    terminal.store(terminal_kind::error, std::memory_order_relaxed);
-    remaining.store(0, std::memory_order_relaxed);
-
-    std::optional<Receiver> receiver_to_complete(std::move(receiver));
-    bexec::set_error(std::move(*receiver_to_complete), std::move(error_value));
-  }
-
   template <std::size_t Index, class... Args>
   void child_value(Args&&... args) noexcept {
+    // Each child is the sole writer of its own slot.
     auto& slot = std::get<Index>(values);
     using value_type = std::remove_reference_t<decltype(slot)>::value_type;
     if constexpr (std::is_nothrow_constructible_v<value_type, Args...>) {
@@ -252,51 +254,38 @@ struct when_all_state {
         return;
       }
     }
-    // Each value slot has a single writer: the child that owns it. The
-    // finishing thread synchronizes with every child through the acquire
-    // half of this fetch_sub, so no lock is needed on either side.
     arrive();
+  }
+
+  bool claim_terminal(terminal_kind kind) noexcept {
+    terminal_kind expected = terminal_kind::none;
+    return terminal.compare_exchange_strong(
+        expected, kind, std::memory_order_acq_rel, std::memory_order_acquire);
   }
 
   template <class Error>
   void child_error(Error&& error_value) noexcept {
-    terminal_kind expected = terminal_kind::none;
-    if (terminal.compare_exchange_strong(expected, terminal_kind::error,
-                                         std::memory_order_acq_rel,
-                                         std::memory_order_acquire)) {
-      // The CAS winner is the only writer of error; the finishing thread
-      // reads it after the acquire on remaining.
-      if constexpr (std::is_nothrow_constructible_v<std::decay_t<Error>,
-                                                    Error>) {
-        store_error(std::forward<Error>(error_value));
-      } else {
-        try {
-          store_error(std::forward<Error>(error_value));
-        } catch (...) {
-          error.emplace(std::in_place_type<std::exception_ptr>,
-                        std::current_exception());
-        }
-      }
+    if (claim_terminal(terminal_kind::error)) {
+      // Only the first failing child writes the shared error slot.
+      store_error(std::forward<Error>(error_value));
       stop_source.request_stop();
     }
     arrive();
   }
 
   void child_stopped() noexcept {
-    terminal_kind expected = terminal_kind::none;
-    if (terminal.compare_exchange_strong(expected, terminal_kind::stopped,
-                                         std::memory_order_acq_rel,
-                                         std::memory_order_acquire)) {
-      stop_source.request_stop();
-    }
+    if (claim_terminal(terminal_kind::stopped)) stop_source.request_stop();
     arrive();
   }
 
   void arrive() noexcept {
+    // Children publish their slots through this chain of atomic updates.
+    // The transition to zero acquires all prior writes, including the first
+    // error, and grants exclusive delivery.
     if (remaining.fetch_sub(1, std::memory_order_acq_rel) != 1) return;
 
-    // Only the thread whose fetch_sub brought remaining to zero gets here;
-    // receiver, error, values, and on_stop are consumed exclusively by it.
+    // Close the callback race before consuming the slots. The terminal call
+    // may destroy the operation, so no path may access the state afterward.
     on_stop.reset();
     terminal_kind final_terminal = terminal.load(std::memory_order_acquire);
     if (final_terminal == terminal_kind::error) {
@@ -313,15 +302,22 @@ struct when_all_state {
   }
 
   template <class Error>
-  void store_error(Error&& error_value) {
+  void store_error(Error&& error_value) noexcept {
     using error_type = std::decay_t<Error>;
-    if constexpr (variant_contains_v<error_type, ErrorVariant>) {
+    static_assert(variant_contains_v<error_type, ErrorVariant>,
+                  "when_all child sent an error type not listed in "
+                  "completion signatures");
+    if constexpr (std::is_nothrow_constructible_v<error_type, Error>) {
       error.emplace(std::in_place_type<error_type>,
                     std::forward<Error>(error_value));
     } else {
-      static_assert(dependent_false<Error>,
-                    "when_all child sent an error type not listed in "
-                    "completion signatures");
+      try {
+        error.emplace(std::in_place_type<error_type>,
+                      std::forward<Error>(error_value));
+      } catch (...) {
+        error.emplace(std::in_place_type<std::exception_ptr>,
+                      std::current_exception());
+      }
     }
   }
 
@@ -368,16 +364,12 @@ struct when_all_state {
     return std::tuple_cat(std::move(*std::get<Indices>(values))...);
   }
 
-  enum class terminal_kind { none, error, stopped };
-
   Receiver receiver;
-  // Counts children and an active external stop. Zero triggers the
-  // terminal completion and is the only consumer of receiver/values/error.
+  // Outstanding children plus any external stop still being forwarded.
   std::atomic<std::size_t> remaining;
   inplace_stop_source stop_source;
   manual_lifetime<on_stop_callback_type> on_stop;
-  // Arbitration between a first error/stopped completion and the success
-  // path; the CAS winner owns the error slot write.
+  // The first error or stopped signal wins. Success requires all values.
   std::atomic<terminal_kind> terminal{terminal_kind::none};
   std::optional<ErrorVariant> error;
   ValuesTuple values;
@@ -409,25 +401,19 @@ class when_all_child_receiver {
   State* state_;
 };
 
-template <class Receiver, class ErrorVariant, class ValuesTuple,
-          bool SendsValue, class SenderTuple, std::size_t Index>
+template <class State, class SenderTuple, std::size_t Index>
 using when_all_child_operation_t = decltype(bexec::connect(
     std::declval<std::tuple_element_t<Index, SenderTuple>>(),
-    std::declval<when_all_child_receiver<
-        Index, when_all_state<Receiver, ErrorVariant, ValuesTuple, SendsValue,
-                              SenderTuple>>>()));
+    std::declval<when_all_child_receiver<Index, State>>()));
 
-template <class Receiver, class ErrorVariant, class ValuesTuple,
-          bool SendsValue, class SenderTuple, class Indices>
+template <class State, class SenderTuple, class Indices>
 struct when_all_operation_tuple;
 
-template <class Receiver, class ErrorVariant, class ValuesTuple,
-          bool SendsValue, class SenderTuple, std::size_t... Indices>
-struct when_all_operation_tuple<Receiver, ErrorVariant, ValuesTuple, SendsValue,
-                                SenderTuple, std::index_sequence<Indices...>> {
+template <class State, class SenderTuple, std::size_t... Indices>
+struct when_all_operation_tuple<State, SenderTuple,
+                                std::index_sequence<Indices...>> {
   using type = std::tuple<manual_lifetime<
-      when_all_child_operation_t<Receiver, ErrorVariant, ValuesTuple,
-                                 SendsValue, SenderTuple, Indices>>...>;
+      when_all_child_operation_t<State, SenderTuple, Indices>>...>;
 };
 
 }  // namespace bexec::detail

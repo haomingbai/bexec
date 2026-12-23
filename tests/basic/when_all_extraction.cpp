@@ -13,8 +13,8 @@
  *
  *   A. child value storage into the per-child slot (child_value)
  *   B. child error storage into the ErrorVariant (child_error)
- *   C. final value combination (ValuesTuple move in finish_one/deliver_success)
- *   D. Direct error delivery from the optional (finish_one)
+ *   C. final value combination (tuple_cat in deliver_success)
+ *   D. direct error delivery from the stored variant
  *   E. stop-callback construction (register_stop_callback)
  *   F. child connect/start (start_one)
  *
@@ -133,7 +133,7 @@ struct lvalue_error_sender {
 };
 
 // Stop token whose callback construction always throws: exercises the
-// stop-callback slow path (register_stop_callback -> start_error).
+// stop-callback slow path (register_stop_callback).
 struct throwing_stop_token {
   template <class Callback>
   class callback_type {
@@ -153,7 +153,7 @@ struct throwing_stop_env {
 
 // Receiver whose move construction throws. The receiver concept only requires
 // move_constructible, so this satisfies bexec::receiver yet would terminate in
-// when_all's noexcept finish_one/start_error critical sections. when_all
+// when_all's noexcept registration failure and delivery paths. when_all
 // rejects it via an operation-level static_assert; these assertions pin the
 // fact that the receiver concept alone does not guarantee a nothrow move.
 struct throwing_move_receiver {
@@ -238,10 +238,6 @@ static_assert(bexec::completion_signatures_of_t<wa_c2>::template count_of<
                   bexec::set_error_t>() >= 1,
               "C2: throwing final value move must keep set_error");
 
-// ---------------------------------------------------------------------------
-// D. Direct error delivery from the optional (finish_one)
-// ---------------------------------------------------------------------------
-
 TEST(basic, when_all_catches_final_tuple_move) {
   auto state = std::make_shared<shared_state>();
   auto op =
@@ -252,6 +248,10 @@ TEST(basic, when_all_catches_final_tuple_move) {
   ASSERT_TRUE(state->exception);
   EXPECT_THROW(std::rethrow_exception(state->exception), std::runtime_error);
 }
+
+// ---------------------------------------------------------------------------
+// D. direct error delivery from the stored variant
+// ---------------------------------------------------------------------------
 
 TEST(basic, when_all_binds_stored_error_without_moving) {
   auto state = std::make_shared<shared_state>();
@@ -264,9 +264,11 @@ TEST(basic, when_all_binds_stored_error_without_moving) {
 }
 
 using wa_d2 = decltype(bexec::when_all(lvalue_error_sender{}, bexec::just(1)));
-static_assert(bexec::completion_signatures_of_t<wa_d2>::template count_of<
-                  bexec::set_error_t>() >= 1,
-              "D2: throwing ErrorVariant move must keep set_error");
+static_assert(
+    std::same_as<bexec::error_types_of_t<wa_d2>,
+                 std::variant<copy_nothrow_move_throws, std::exception_ptr>>,
+    "D2: the original error and an error-storage failure are both "
+    "representable");
 
 // ---------------------------------------------------------------------------
 // E. stop-callback construction (register_stop_callback)

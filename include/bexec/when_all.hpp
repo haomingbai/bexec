@@ -67,16 +67,14 @@ class when_all_sender {
 
   template <class Receiver>
   class operation {
-    // The completion path moves the receiver inside the noexcept finish_one /
-    // start_error critical sections; a throwing move would std::terminate and
-    // cannot be turned into set_error(std::exception_ptr). Reject it at
-    // compile time, mirroring the noexcept-child-connect guard in start_one.
+    // Registration failure and final delivery move the receiver on a
+    // noexcept path. A failed move would leave no receiver for set_error.
     static_assert(std::is_nothrow_move_constructible_v<Receiver>,
                   "when_all requires a nothrow-move-constructible receiver");
 
    public:
     using sender_tuple = std::tuple<Senders...>;
-    using receiver_env = decltype(bexec::get_env(std::declval<Receiver&>()));
+    using receiver_env = detail::receiver_env_t<Receiver>;
     using child_env = env_with_stop_token<receiver_env>;
     using error_variant =
         detail::when_all_error_variant_for_env_t<child_env, receiver_env,
@@ -86,14 +84,12 @@ class when_all_sender {
     static constexpr bool sends_value =
         (detail::sender_has_single_value_completion_v<Senders, child_env> &&
          ...);
-    using state_type =
-        detail::when_all_state<Receiver, error_variant, values_tuple,
-                               sends_value, sender_tuple>;
+    using state_type = detail::when_all_state<Receiver, error_variant,
+                                              values_tuple, sends_value>;
     using indices = std::index_sequence_for<Senders...>;
     using operation_tuple =
-        typename detail::when_all_operation_tuple<Receiver, error_variant,
-                                                  values_tuple, sends_value,
-                                                  sender_tuple, indices>::type;
+        typename detail::when_all_operation_tuple<state_type, sender_tuple,
+                                                  indices>::type;
 
     operation(sender_tuple senders, Receiver receiver)
         : senders_(std::move(senders)),
@@ -121,39 +117,30 @@ class when_all_sender {
       using child_receiver = detail::when_all_child_receiver<Index, state_type>;
       using child_sender = std::tuple_element_t<Index, sender_tuple>;
       using child_operation =
-          detail::when_all_child_operation_t<Receiver, error_variant,
-                                             values_tuple, sends_value,
-                                             sender_tuple, Index>;
+          detail::when_all_child_operation_t<state_type, sender_tuple, Index>;
       auto& slot = std::get<Index>(operations_);
+      auto connect_child = [this]() -> child_operation {
+        return bexec::connect(std::move(std::get<Index>(senders_)),
+                              child_receiver{state_});
+      };
 
       if constexpr (noexcept(bexec::connect(std::declval<child_sender>(),
                                             std::declval<child_receiver>()))) {
-        slot.emplace_from([this]() -> child_operation {
-          return bexec::connect(std::move(std::get<Index>(senders_)),
-                                child_receiver{state_});
-        });
-        bexec::start(*slot);
+        slot.emplace_from(connect_child);
       } else {
-        // When the extracted error set carries no std::exception_ptr, the
-        // child connect must be noexcept; a connect that may throw cannot be
-        // represented and is rejected at compile time.
-        if constexpr (detail::variant_contains_v<std::exception_ptr,
-                                                 error_variant>) {
-          try {
-            slot.emplace_from([this]() -> child_operation {
-              return bexec::connect(std::move(std::get<Index>(senders_)),
-                                    child_receiver{state_});
-            });
-            bexec::start(*slot);
-          } catch (...) {
-            state_.child_error(std::current_exception());
-          }
-        } else {
-          static_assert(detail::dependent_false<std::size_t>,
-                        "when_all requires a noexcept child connect when its "
-                        "extracted error set omits std::exception_ptr");
+        static_assert(
+            detail::variant_contains_v<std::exception_ptr, error_variant>,
+            "when_all requires a noexcept child connect when its "
+            "extracted error set omits std::exception_ptr");
+        try {
+          slot.emplace_from(connect_child);
+        } catch (...) {
+          // A failed connection accounts for this child exactly once.
+          state_.child_error(std::current_exception());
+          return;
         }
       }
+      bexec::start(*slot);
     }
 
     sender_tuple senders_;

@@ -15,6 +15,7 @@
 #include <tuple>
 #include <utility>
 
+#include "stop_overlap.hpp"
 #include "test_support.hpp"
 
 namespace bexec_tests {
@@ -44,6 +45,17 @@ TEST(integration, future_cancel_precedes_synchronous_recovery) {
   EXPECT_EQ(t.count, 1);
   s.close();
   EXPECT_TRUE(bexec::this_thread::sync_wait(s.join()));
+}
+
+TEST(integration, future_completion_during_stop_cannot_release_the_child) {
+  bexec::simple_counting_scope scope;
+  stop_window window;
+  auto child =
+      paused_stop_child{window} | bexec::upon_stopped([]() noexcept {});
+  auto future = bexec::spawn_future(std::move(child), scope.get_token());
+  check_stop_overlap(std::move(future), window);
+  scope.close();
+  EXPECT_TRUE(bexec::this_thread::sync_wait(scope.join()));
 }
 
 TEST(integration, future_abandon_keeps_child_alive_during_stop) {

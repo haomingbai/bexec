@@ -9,6 +9,8 @@
  */
 
 #include <bexec/just.hpp>
+#include <bexec/on.hpp>
+#include <bexec/repeat_until.hpp>
 #include <bexec/sync_wait.hpp>
 #include <bexec/then.hpp>
 #include <bexec/when_all.hpp>
@@ -60,16 +62,15 @@ TEST(integration, sync_wait_with_variant_keeps_group_recovery_alternatives) {
 }
 
 namespace {
-struct borrowed_error_sender {
+template <class Tag, class... Others>
+struct borrowed_sender {
   using completion_signatures =
-      bexec::completion_signatures<bexec::set_value_t(int),
-                                   bexec::set_error_t(int)>;
+      bexec::completion_signatures<Others..., Tag(int)>;
 
   template <class Self, class Env>
   static consteval auto get_completion_signatures() {
     if constexpr (requires(const Env& env) { bexec::get_scheduler(env); }) {
-      return bexec::completion_signatures<bexec::set_value_t(int),
-                                          bexec::set_error_t(const int&)>{};
+      return bexec::completion_signatures<Others..., Tag(const int&)>{};
     } else {
       return completion_signatures{};
     }
@@ -79,8 +80,8 @@ struct borrowed_error_sender {
   struct operation {
     Receiver receiver;
     void start() noexcept {
-      const int error = 41;
-      bexec::set_error(std::move(receiver), error);
+      const int payload = 41;
+      Tag{}(std::move(receiver), payload);
     }
   };
 
@@ -92,6 +93,8 @@ struct borrowed_error_sender {
 }  // namespace
 
 TEST(integration, sync_wait_owns_errors_borrowed_from_the_completed_sender) {
+  using borrowed_error_sender =
+      borrowed_sender<bexec::set_error_t, bexec::set_value_t(int)>;
   for (bool variant : {false, true}) {
     try {
       if (variant) {
@@ -105,6 +108,41 @@ TEST(integration, sync_wait_owns_errors_borrowed_from_the_completed_sender) {
       EXPECT_EQ(error, 41);
     }
   }
+}
+
+namespace {
+struct inline_scheduler {
+  auto schedule() const noexcept { return bexec::just(); }
+  friend bool operator==(inline_scheduler, inline_scheduler) = default;
+};
+
+struct distinguish_payload {
+  double operator()(int&& value) const noexcept { return value + 0.5; }
+  int operator()(const int& value) const noexcept { return value; }
+};
+}  // namespace
+
+TEST(integration, stored_completions_use_owned_payload_overloads) {
+  using value_sender = borrowed_sender<bexec::set_value_t>;
+  auto direct = bexec::this_thread::sync_wait(
+      bexec::starts_on(inline_scheduler{}, value_sender{}) |
+      bexec::then(distinguish_payload{}));
+  ASSERT_TRUE(direct);
+  EXPECT_EQ(std::get<0>(*direct), 41);
+
+  auto scheduled = bexec::this_thread::sync_wait(
+      bexec::on(inline_scheduler{}, value_sender{}) |
+      bexec::then(distinguish_payload{}));
+  ASSERT_TRUE(scheduled);
+  EXPECT_EQ(std::get<0>(*scheduled), 41.5);
+
+  auto repeated = bexec::this_thread::sync_wait(
+      bexec::repeat_until(
+          []() noexcept { return borrowed_sender<bexec::set_error_t>{}; },
+          []() noexcept { return true; }) |
+      bexec::upon_error(distinguish_payload{}));
+  ASSERT_TRUE(repeated);
+  EXPECT_EQ(std::get<0>(*repeated), 41.5);
 }
 
 }  // namespace bexec_tests

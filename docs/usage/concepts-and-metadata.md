@@ -94,8 +94,14 @@ using env_sigs = bexec::completion_signatures_of_t<MySender, MyEnv>;
 
 Senders may optionally provide a static member function template
 `get_completion_signatures<Sender, Env...>()` to declare environment-aware
-signatures; otherwise the library falls back to the nested
-`completion_signatures` member type alias.
+signatures. The fallback is the nested `completion_signatures` type alias.
+
+Use the same sender type and reference qualifiers as the call to `connect`.
+For instance, query `completion_signatures_of_t<const S&, Env>` when reusing
+a const sender. The `then`, `let_*` and `into_variant` adaptors connect their
+upstream as a const reference in this case. Consuming a non-const rvalue can
+select a different set of signals. If the upstream can only stop or fail in
+that environment, `into_variant` has no value completion.
 
 ### Extracting Value Completion Types
 

@@ -147,7 +147,7 @@ struct failing_receiver : any_receiver {
   failing_env get_env() const noexcept { return {}; }
 };
 
-// This sender changes its value type when connected to failing_receiver.
+// This sender changes its value type with a nonempty environment.
 // A stale int alternative can silently truncate the double during storage.
 struct env_value_sender {
   using completion_signatures =
@@ -155,7 +155,7 @@ struct env_value_sender {
 
   template <class Env>
   using value_type =
-      std::conditional_t<std::same_as<Env, failing_env>, double, int>;
+      std::conditional_t<std::same_as<Env, bexec::empty_env>, int, double>;
 
   template <class Self, class Env>
   static consteval auto get_completion_signatures() {

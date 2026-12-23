@@ -182,7 +182,8 @@ first, the later callback can continue the loop on its own thread.
 ### Error and Stop Propagation
 
 The child sees the downstream environment. Its error and stopped completions
-skip the predicate and propagate to the receiver. This includes errors that
+skip the predicate. The loop owns stored values and errors, so it delivers
+borrowed payloads as movable objects. This includes errors that
 depend on the environment, such as a future failing to register a stop callback.
 The loop also checks cancellation before each iteration.
 

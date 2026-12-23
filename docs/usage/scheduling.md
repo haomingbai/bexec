@@ -141,10 +141,15 @@ Connecting an `on` sender is ill-formed when the receiver environment has no
 
 ## `sync_wait`
 
-`bexec::this_thread::sync_wait(sender)` starts a sender and blocks the current
-thread by running a local `run_loop`. A value completion returns
-`std::optional<std::tuple<...>>`; stopped returns `std::nullopt`; errors are
-thrown (`std::exception_ptr` is rethrown).
+`bexec::this_thread::sync_wait(sender)` runs a local `run_loop` on the calling
+thread. It returns `std::optional<std::tuple<...>>` on success and
+`std::nullopt` on stopped. It throws errors and rethrows `std::exception_ptr`.
+
+Both wait functions compute their value and error types using the local
+scheduler and stop token. These can enable signals absent from a sender's
+default signatures. Ordinary `sync_wait` accepts at most one value signature
+in this environment. If an error handler can produce a second value type,
+use `sync_wait_with_variant` to preserve both alternatives.
 
 ```cpp
 auto value = bexec::this_thread::sync_wait(bexec::just(1));

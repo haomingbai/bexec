@@ -528,6 +528,44 @@ TEST(basic, when_all_child_value_throws) {
   EXPECT_TRUE(static_cast<bool>(state->exception));
 }
 
+namespace {
+struct stop_at_unregister {
+  bexec::inplace_stop_source& source;
+  bool stop_requested() const noexcept { return source.stop_requested(); }
+  stop_at_unregister query(bexec::get_stop_token_t) const noexcept {
+    return *this;
+  }
+
+  template <class F>
+  struct callback_type {
+    bexec::inplace_stop_source& source;
+    bexec::inplace_stop_callback<F> registration;
+    callback_type(stop_at_unregister token, F f) noexcept
+        : source(token.source),
+          registration(source.get_token(), std::move(f)) {}
+
+    // The last child reached zero, but the callback is still linked.
+    ~callback_type() { source.request_stop(); }
+  };
+};
+}  // namespace
+
+TEST(basic, when_all_late_stop_cannot_reopen_a_completed_group) {
+  struct receiver : stop_probe {
+    stop_at_unregister token_at_exit;
+    auto get_env() const noexcept { return token_at_exit; }
+  };
+
+  bexec::inplace_stop_source source;
+  stop_trace trace;
+  auto op = bexec::connect(bexec::when_all(bexec::just()),
+                           receiver{{{}, &trace}, {source}});
+  bexec::start(op);
+  EXPECT_TRUE(source.stop_requested());
+  EXPECT_EQ(trace.count, 1);
+  EXPECT_EQ(trace.result, signal_kind::value);
+}
+
 TEST(basic, when_all_inline_and_sibling_stop) {
   for (bool early : {false, true}) {
     bexec::inplace_stop_source outer;

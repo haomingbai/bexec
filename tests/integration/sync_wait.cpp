@@ -59,4 +59,52 @@ TEST(integration, sync_wait_with_variant_keeps_group_recovery_alternatives) {
   EXPECT_EQ(std::get<0>(std::get<std::tuple<int>>(*result)), 1);
 }
 
+namespace {
+struct borrowed_error_sender {
+  using completion_signatures =
+      bexec::completion_signatures<bexec::set_value_t(int),
+                                   bexec::set_error_t(int)>;
+
+  template <class Self, class Env>
+  static consteval auto get_completion_signatures() {
+    if constexpr (requires(const Env& env) { bexec::get_scheduler(env); }) {
+      return bexec::completion_signatures<bexec::set_value_t(int),
+                                          bexec::set_error_t(const int&)>{};
+    } else {
+      return completion_signatures{};
+    }
+  }
+
+  template <class Receiver>
+  struct operation {
+    Receiver receiver;
+    void start() noexcept {
+      const int error = 41;
+      bexec::set_error(std::move(receiver), error);
+    }
+  };
+
+  template <class Receiver>
+  auto connect(Receiver receiver) const noexcept {
+    return operation<Receiver>{std::move(receiver)};
+  }
+};
+}  // namespace
+
+TEST(integration, sync_wait_owns_errors_borrowed_from_the_completed_sender) {
+  for (bool variant : {false, true}) {
+    try {
+      if (variant) {
+        (void)bexec::this_thread::sync_wait_with_variant(
+            borrowed_error_sender{});
+      } else {
+        (void)bexec::this_thread::sync_wait(borrowed_error_sender{});
+      }
+      FAIL() << "expected the borrowed error";
+    } catch (int error) {
+      EXPECT_EQ(error, 41);
+    }
+  }
+}
+
 }  // namespace bexec_tests

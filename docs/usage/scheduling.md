@@ -95,9 +95,11 @@ flowchart LR
     end
 
     subgraph "on"
-        ON_SCHED["schedule(target_sched)"] --> ON_CHILD["child_sender"]
-        ON_CHILD --> ON_BACK["schedule(caller_sched)"]
-        ON_BACK --> ON_R["receiver"]
+        ON_SOURCE["starts_on(target, child)"] --> STORE["Store result or exception"]
+        STORE --> RETURN["schedule(caller)"]
+        RETURN -->|value| DELIVER["Deliver stored result"]
+        RETURN -->|error or stopped| FAIL["Deliver return failure"]
+        RETURN -->|setup throws| DIRECT["Deliver exception on current thread"]
     end
 ```
 

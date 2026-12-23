@@ -10,8 +10,11 @@
 
 #include <bexec/just.hpp>
 #include <bexec/on.hpp>
+#include <bexec/repeat_until.hpp>
 #include <bexec/run_loop.hpp>
 #include <memory>
+#include <tuple>
+#include <variant>
 
 #include "test_support.hpp"
 
@@ -96,6 +99,28 @@ TEST(basic, starts_on_child_sees_the_target_scheduler) {
   loop.run();
   EXPECT_EQ(out.state->signal, signal_kind::error);
   EXPECT_FALSE(out.state->exception);
+}
+
+TEST(basic, stored_completions_have_owned_signatures) {
+  struct sender {
+    using completion_signatures =
+        bexec::completion_signatures<bexec::set_value_t(const int&),
+                                     bexec::set_error_t(int&),
+                                     bexec::set_error_t(const int&)>;
+  };
+
+  using scheduler = bexec::run_loop::scheduler;
+  using env = bexec::env_with_scheduler<scheduler>;
+  using scheduled = bexec::on_sender<scheduler, sender>;
+  static_assert(std::same_as<bexec::value_types_of_t<scheduled, env>,
+                             std::variant<std::tuple<int>>>);
+  static_assert(std::same_as<bexec::error_types_of_t<scheduled, env>,
+                             std::variant<int, std::exception_ptr>>);
+
+  using repeated = decltype(bexec::repeat_until(
+      []() noexcept { return sender{}; }, []() noexcept { return true; }));
+  static_assert(
+      std::same_as<bexec::error_types_of_t<repeated, env>, std::variant<int>>);
 }
 
 }  // namespace bexec_tests

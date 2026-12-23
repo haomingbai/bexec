@@ -309,6 +309,18 @@ template <class Signature>
 using decayed_completion_signature_t =
     typename decayed_completion_signature<Signature>::type;
 
+template <class Completions>
+struct stored_signature_list;
+
+template <class... Signatures>
+struct stored_signature_list<completion_signatures<Signatures...>> {
+  using type = type_list<decayed_completion_signature_t<Signatures>...>;
+};
+
+template <class Completions>
+using stored_signature_list_t =
+    typename stored_signature_list<Completions>::type;
+
 template <class Signature>
 struct completion_result_tuple;
 

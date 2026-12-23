@@ -137,8 +137,10 @@ struct on_completion_signatures {
   using source_completions =
       starts_on_completion_signatures_t<Scheduler, Sender,
                                         scheduled_env_t<Scheduler, Env>...>;
+  // starts_on forwards references. on moves its own payload into the
+  // downstream call, which can select a different overload.
   using signatures = unique_type_list_t<concat_type_lists_t<
-      completion_signatures_to_type_list_t<source_completions>,
+      stored_signature_list_t<source_completions>,
       type_list<set_error_t(std::exception_ptr), set_stopped_t()>>>;
   using type = completion_signatures_from_type_list_t<signatures>;
 };

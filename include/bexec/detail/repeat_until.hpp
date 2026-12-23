@@ -57,7 +57,7 @@ struct repeat_until_traits {
       errors_nothrow && values_nothrow && predicate_nothrow && factory_nothrow);
 
   using errors = unique_type_list_t<concat_type_lists_t<
-      sender_error_types_t<sender_type, Env...>,
+      sender_stored_error_types_t<sender_type, Env...>,
       maybe_type_list_t<need_exception_ptr, std::exception_ptr>>>;
   // The child can supply this channel even when the loop adds no errors.
   static constexpr bool can_report_exception =

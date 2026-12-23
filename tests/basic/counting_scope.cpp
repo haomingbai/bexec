@@ -18,6 +18,7 @@
 #include <bexec/run_loop.hpp>
 #include <bexec/sender.hpp>
 #include <bexec/sync_wait.hpp>
+#include <chrono>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -28,6 +29,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "stop_overlap.hpp"
 #include "test_support.hpp"
 
 namespace bexec_tests {
@@ -919,6 +921,98 @@ TEST(basic, counting_scope_destruction_enforces_lifecycle) {
         }
       },
       "");
+}
+
+TEST(basic, future_retains_the_child_through_delivery_on_either_side) {
+  struct receiver {
+    lifetime_state& child;
+    bool& delivered;
+    void set_value() noexcept {
+      EXPECT_FALSE(child.destroyed);
+      delivered = true;
+    }
+    void set_stopped() noexcept { ADD_FAILURE(); }
+  };
+
+  for (bool ready : {false, true}) {
+    bexec::simple_counting_scope scope;
+    lifetime_state child;
+    auto future =
+        bexec::spawn_future(lifetime_sender{child}, scope.get_token());
+    bool delivered = false;
+    if (ready) child.complete(child.operation);
+    auto op = bexec::connect(std::move(future), receiver{child, delivered});
+    bexec::start(op);
+    if (!ready) child.complete(child.operation);
+    EXPECT_TRUE(delivered);
+    EXPECT_TRUE(child.destroyed);
+    scope.close();
+  }
+}
+
+TEST(basic, abandoning_a_ready_future_releases_its_child) {
+  bexec::simple_counting_scope scope;
+  lifetime_state child;
+  {
+    auto future =
+        bexec::spawn_future(lifetime_sender{child}, scope.get_token());
+    child.complete(child.operation);
+    EXPECT_FALSE(child.destroyed);
+  }
+  EXPECT_TRUE(child.destroyed);
+  scope.close();
+}
+
+namespace {
+// Let registration finish while the new callback is already forwarding stop.
+struct racing_token {
+  bexec::inplace_stop_source& source;
+  std::jthread& cancel;
+  stop_window& window;
+  bool stop_requested() const noexcept { return source.stop_requested(); }
+
+  template <class F>
+  struct callback_type {
+    bexec::inplace_stop_callback<F> registration;
+    callback_type(racing_token token, F f)
+        : registration(token.source.get_token(), std::move(f)) {
+      token.cancel =
+          std::jthread([&source = token.source] { source.request_stop(); });
+      EXPECT_TRUE(
+          token.window.entered.try_acquire_for(std::chrono::seconds(5)));
+    }
+  };
+
+  racing_token query(bexec::get_stop_token_t) const noexcept { return *this; }
+};
+}  // namespace
+
+TEST(basic, future_registers_the_consumer_while_stop_is_in_progress) {
+  struct receiver {
+    racing_token token;
+    racing_token get_env() const noexcept { return token; }
+    void set_error(std::exception_ptr) noexcept { ADD_FAILURE(); }
+    void set_stopped() noexcept { ++token.window.deliveries; }
+  };
+
+  bexec::simple_counting_scope scope;
+  bexec::inplace_stop_source source;
+  stop_window window;
+  std::jthread cancel;
+  auto future =
+      bexec::spawn_future(paused_stop_child{window}, scope.get_token());
+  auto op =
+      bexec::connect(std::move(future), receiver{{source, cancel, window}});
+  bexec::start(op);
+  window.complete_child();
+  EXPECT_FALSE(window.child_destroyed.load());
+  EXPECT_EQ(window.deliveries.load(), 0);
+  window.resume.release();
+  ASSERT_TRUE(cancel.joinable());
+  cancel.join();
+  EXPECT_EQ(window.deliveries.load(), 1);
+  EXPECT_TRUE(window.child_destroyed.load());
+  scope.close();
 }
 
 TEST(basic, future_pre_stopped_registration_preserves_ready_results) {

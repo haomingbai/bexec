@@ -109,8 +109,13 @@ template <class Request>
 void complete_during_stop(stop_window& window, Request request) {
   std::jthread cancel(std::move(request));
   const bool entered = window.entered.try_acquire_for(std::chrono::seconds(5));
-  if (!entered) window.resume.release();
-  ASSERT_TRUE(entered) << "internal stop callback did not run";
+  if (!entered) {
+    // Drain even on failure so a pending child cannot hold up scope.join().
+    window.resume.release();
+    cancel.join();
+    if (!window.child_destroyed.load()) window.complete_child();
+    FAIL() << "internal stop callback did not run";
+  }
   window.complete_child();
   EXPECT_EQ(window.deliveries.load(), 0);
   EXPECT_FALSE(window.child_destroyed.load());

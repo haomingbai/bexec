@@ -639,6 +639,7 @@ class spawn_future_state {
 
   void complete() noexcept {
     delivery claimed;
+    bool last;
     {
       std::lock_guard lock(mutex_);
       // Publish result_ only if cancellation has not already won.
@@ -646,9 +647,17 @@ class spawn_future_state {
         outcome_ = outcome::child;
         claimed = claim_delivery_locked();
       }
+      // Publish the producer's exit together with the result. A claimed
+      // receiver holds the consumer side through the terminal call.
+      last = release_side_locked();
+    }
+    // If the consumer already left, it abandoned the handle or delivered
+    // stopped. In either case there is no receiver left to dispatch to.
+    if (last) {
+      destroy_self();
+      return;
     }
     claimed.dispatch();
-    release_side();  // producer
   }
 
   template <class Receiver>
@@ -683,13 +692,13 @@ class spawn_future_state {
   }
 
   void abandon() noexcept {
-    bool request;
+    outcome observed;
     {
       std::lock_guard lock(mutex_);
-      request = outcome_ == outcome::pending;
+      observed = outcome_;
     }
-    if (request) stop_source_.request_stop();
-    release_side();  // consumer, including the entire stop request
+    if (observed == outcome::pending) stop_source_.request_stop();
+    release_consumer(observed);
   }
 
  private:
@@ -701,14 +710,14 @@ class spawn_future_state {
   struct delivery {
     spawn_future_state* owner = nullptr;
     void* receiver = nullptr;
-    bool stopped = false;
+    outcome result = outcome::pending;
 
     // An empty claim must touch only this local object. After unlocking,
     // another thread may already have delivered and destroyed the state.
     void dispatch() const noexcept {
       if (!owner) return;
       owner->deliver_(*this);
-      owner->release_side();  // consumer, after callback removal and delivery
+      owner->release_consumer(result);
     }
   };
 
@@ -719,19 +728,29 @@ class spawn_future_state {
         outcome_ == outcome::forwarding_stop) {
       return {};
     }
-    return {this, std::exchange(consumer_, nullptr),
-            outcome_ == outcome::stopped};
+    return {this, std::exchange(consumer_, nullptr), outcome_};
   }
 
-  void release_side() noexcept {
-    // The second exit acquires the first side's final accesses.
-    if (released_.test_and_set(std::memory_order_acq_rel)) destroy_self();
+  // Exactly two sides can exit. The second owns destruction after unlock.
+  [[nodiscard]] bool release_side_locked() noexcept {
+    return std::exchange(one_side_done_, true);
+  }
+
+  void release_consumer(outcome observed) noexcept {
+    // Observing child under mutex_ also observes the producer's exit.
+    // Cancellation and abandonment can finish first. Check again under
+    // the lock only after delivery or the internal stop request returns.
+    if (observed != outcome::child) {
+      std::lock_guard lock(mutex_);
+      if (!release_side_locked()) return;
+    }
+    destroy_self();
   }
 
   template <class Receiver>
   static void deliver_to_receiver(const delivery& claimed) noexcept {
     auto& receiver = *static_cast<Receiver*>(claimed.receiver);
-    if (claimed.stopped) {
+    if (claimed.result == outcome::stopped) {
       bexec::set_stopped(std::move(receiver));
       return;
     }
@@ -771,9 +790,7 @@ class spawn_future_state {
   void* consumer_{nullptr};
   void (*deliver_)(const delivery&) noexcept {nullptr};
   outcome outcome_{outcome::pending};
-
-  // Exactly one producer exit and one consumer exit, independent of outcome.
-  std::atomic_flag released_ = ATOMIC_FLAG_INIT;
+  bool one_side_done_{false};  // guarded by mutex_, independent of outcome_
 };
 
 template <class State>

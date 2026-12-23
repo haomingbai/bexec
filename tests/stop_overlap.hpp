@@ -10,7 +10,6 @@
 #include <bexec/sender.hpp>
 #include <chrono>
 #include <functional>
-#include <latch>
 #include <memory>
 #include <optional>
 #include <semaphore>
@@ -24,7 +23,7 @@ namespace bexec_tests {
 // This state outlives both operations. The test thread completes the child
 // while a second thread is partway through forwarding the downstream stop.
 struct stop_window {
-  std::latch entered{1};
+  std::binary_semaphore entered{0};
   std::binary_semaphore resume{0};
   std::function<void()> complete_child;
   std::function<void()> destroy_parent;
@@ -41,7 +40,7 @@ struct paused_stop_child {
   struct pause {
     stop_window& window;
     void operator()() const noexcept {
-      window.entered.count_down();
+      window.entered.release();
       // Bound a regression that tries to unregister this callback while
       // complete_child() is still running on the test thread.
       EXPECT_TRUE(window.resume.try_acquire_for(std::chrono::seconds(5)));
@@ -88,8 +87,8 @@ struct destroying_receiver {
   void set_stopped() noexcept { finish(signal_kind::stopped); }
 };
 
-template <class Sender>
-void check_stop_overlap(Sender work, stop_window& window) {
+template <class Sender, class Trigger>
+void check_destroy_on_stop(Sender work, stop_window& window, Trigger trigger) {
   bexec::inplace_stop_source outer;
   destroying_receiver out{window, outer.get_token()};
   using operation = decltype(bexec::connect(std::move(work), out));
@@ -98,18 +97,26 @@ void check_stop_overlap(Sender work, stop_window& window) {
   window.destroy_parent = [&] { parent.reset(); };
   bexec::start(*parent);
 
-  std::thread cancel([&] { outer.request_stop(); });
-  window.entered.wait();
-  window.complete_child();
-  EXPECT_EQ(window.deliveries.load(), 0);
-  EXPECT_FALSE(window.child_destroyed.load());
-  window.resume.release();
-  cancel.join();
-
+  trigger(outer);
   EXPECT_EQ(window.deliveries.load(), 1);
   EXPECT_EQ(window.result.load(), signal_kind::stopped);
-  EXPECT_TRUE(window.child_destroyed.load());
   EXPECT_FALSE(parent);
+}
+
+template <class Sender>
+void check_stop_overlap(Sender work, stop_window& window) {
+  check_destroy_on_stop(std::move(work), window, [&](auto& outer) {
+    std::jthread cancel([&] { outer.request_stop(); });
+    const bool entered =
+        window.entered.try_acquire_for(std::chrono::seconds(5));
+    if (!entered) window.resume.release();
+    ASSERT_TRUE(entered) << "internal stop callback did not run";
+    window.complete_child();
+    EXPECT_EQ(window.deliveries.load(), 0);
+    EXPECT_FALSE(window.child_destroyed.load());
+    window.resume.release();
+  });
+  EXPECT_TRUE(window.child_destroyed.load());
 }
 
 }  // namespace bexec_tests

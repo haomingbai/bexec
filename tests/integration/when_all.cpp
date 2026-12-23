@@ -20,6 +20,7 @@
 #include <thread>
 #include <tuple>
 
+#include "stop_overlap.hpp"
 #include "test_support.hpp"
 
 namespace bexec_tests {
@@ -105,6 +106,7 @@ TEST(integration, when_all_cross_thread_error) {
   EXPECT_EQ(state->signal, signal_kind::error);
   EXPECT_FALSE(state->exception);
 }
+
 TEST(integration, when_all_waits_for_internal_stop) {
   bexec::inplace_stop_source outer;
   stop_trace trace;
@@ -115,6 +117,19 @@ TEST(integration, when_all_waits_for_internal_stop) {
   EXPECT_EQ(trace.count, 1);
   EXPECT_EQ(trace.result, signal_kind::stopped);
   EXPECT_FALSE(trace.nested);
+}
+
+TEST(integration, when_all_last_child_finishes_during_stop_forwarding) {
+  stop_window window;
+  check_stop_overlap(bexec::when_all(paused_stop_child{window}), window);
+}
+
+TEST(integration, when_all_receiver_can_destroy_operation_on_inline_stop) {
+  stop_trace trace;
+  stop_window window;
+  check_destroy_on_stop(bexec::when_all(until_stop{&trace}), window,
+                        [](auto& outer) { outer.request_stop(); });
+  EXPECT_FALSE(trace.destroyed_inside);
 }
 
 TEST(integration, when_all_connects_nested_work_with_builtin_stop_tokens) {

@@ -1036,4 +1036,33 @@ TEST(basic,
   EXPECT_TRUE(bexec::this_thread::sync_wait(scope.join()));
 }
 
+TEST(basic, combined_registration_rolls_back_when_the_second_token_throws) {
+  for (bool already_stopped : {false, true}) {
+    bexec::inplace_stop_source source;
+    if (already_stopped) source.request_stop();
+    auto token =
+        bexec::detail::scope_stop_token{source.get_token(), overload_token{}};
+    int calls = 0;
+    auto callback = [&]() noexcept { ++calls; };
+    using registration = decltype(token)::callback_type<decltype(callback)>;
+    EXPECT_THROW((void)registration(token, callback), std::bad_alloc);
+    // A failed second registration must leave no callback on the first source.
+    source.request_stop();
+    EXPECT_EQ(calls, already_stopped ? 1 : 0);
+  }
+}
+
+TEST(basic, two_already_stopped_tokens_invoke_the_callback_once) {
+  bexec::inplace_stop_source first, second;
+  first.request_stop();
+  second.request_stop();
+  auto token =
+      bexec::detail::scope_stop_token{first.get_token(), second.get_token()};
+  int calls = 0;
+  auto callback = [&]() noexcept { ++calls; };
+  decltype(token)::callback_type<decltype(callback)> registration{token,
+                                                                  callback};
+  EXPECT_EQ(calls, 1);
+}
+
 }  // namespace bexec_tests

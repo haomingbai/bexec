@@ -78,12 +78,9 @@ class scope_stop_callback {
   scope_stop_callback(
       scope_stop_token<BaseToken> token,
       CallbackArg&& callback) noexcept(nothrow_registration<CallbackArg>)
-      : callback_(std::forward<CallbackArg>(callback)) {
-    // Either registration may invoke inline. If the second throws, the
-    // first unregisters before the callback it refers to is destroyed.
-    scope_callback_.emplace(token.scope_token_, callback_ref{this});
-    base_callback_.emplace(token.base_token_, callback_ref{this});
-  }
+      : callback_(std::forward<CallbackArg>(callback)),
+        scope_callback_(token.scope_token_, callback_ref{this}),
+        base_callback_(token.base_token_, callback_ref{this}) {}
 
  private:
   void call_once() noexcept {
@@ -99,8 +96,11 @@ class scope_stop_callback {
 
   std::decay_t<Callback> callback_;
   std::atomic_bool called_{false};
-  std::optional<scope_callback_type> scope_callback_;
-  std::optional<base_callback_type> base_callback_;
+  // Either registration may invoke inline, so both fields above must
+  // already be live. If the second registration throws, the first one
+  // unregisters before its callback and the once flag are destroyed.
+  scope_callback_type scope_callback_;
+  base_callback_type base_callback_;
 };
 
 template <class BaseToken>

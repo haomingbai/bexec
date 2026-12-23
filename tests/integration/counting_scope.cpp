@@ -57,21 +57,6 @@ TEST(integration, future_abandon_keeps_child_alive_during_stop) {
   EXPECT_TRUE(bexec::this_thread::sync_wait(s.join()));
 }
 
-namespace {
-struct failing_token {
-  bool stop_requested() const noexcept { return false; }
-  template <class F>
-  struct callback_type {
-    callback_type(const failing_token&, F) { throw std::bad_alloc{}; }
-  };
-};
-struct failing_env {
-  failing_token query(bexec::get_stop_token_t) const noexcept { return {}; }
-};
-struct failing_receiver : any_receiver {
-  failing_env get_env() const noexcept { return {}; }
-};
-}  // namespace
 TEST(integration, future_registration_failure) {
   bexec::simple_counting_scope s;
   auto f = bexec::spawn_future(bexec::just(), s.get_token());

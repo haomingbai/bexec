@@ -24,6 +24,7 @@
 #include <concepts>
 #include <exception>
 #include <memory>
+#include <new>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -128,6 +129,21 @@ struct any_receiver {
   }
 
   void set_stopped() noexcept { state->signal = signal_kind::stopped; }
+};
+
+// A future can report a registration error even if its child has succeeded.
+struct failing_token {
+  bool stop_requested() const noexcept { return false; }
+  template <class F>
+  struct callback_type {
+    callback_type(const failing_token&, F) { throw std::bad_alloc{}; }
+  };
+};
+struct failing_env {
+  failing_token query(bexec::get_stop_token_t) const noexcept { return {}; }
+};
+struct failing_receiver : any_receiver {
+  failing_env get_env() const noexcept { return {}; }
 };
 
 template <class Env>

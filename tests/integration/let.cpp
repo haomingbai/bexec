@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include <bexec/counting_scope.hpp>
 #include <bexec/just.hpp>
 #include <bexec/let.hpp>
 #include <bexec/run_loop.hpp>
@@ -66,6 +67,23 @@ TEST(integration, let_value_downstream_adaptor_receiver_env_query) {
   auto result = bexec::this_thread::sync_wait(std::move(sender));
   ASSERT_TRUE(result.has_value());
   EXPECT_EQ(std::get<0>(*result), 61);
+}
+
+TEST(integration, let_error_recovers_from_future_registration_failure) {
+  bexec::simple_counting_scope scope;
+  auto future = bexec::spawn_future(bexec::just(1), scope.get_token());
+  auto work = bexec::let_error(std::move(future), [](std::exception_ptr error) {
+    EXPECT_THROW(std::rethrow_exception(error), std::bad_alloc);
+    return bexec::just(42);
+  });
+
+  auto state = std::make_shared<shared_state>();
+  auto op = bexec::connect(std::move(work), failing_receiver{{state}});
+  bexec::start(op);
+  EXPECT_EQ(state->signal, signal_kind::value);
+  EXPECT_EQ(state->int_value, 42);
+  scope.close();
+  EXPECT_TRUE(bexec::this_thread::sync_wait(scope.join()));
 }
 
 }  // namespace bexec_tests

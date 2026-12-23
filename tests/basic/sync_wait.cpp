@@ -127,4 +127,14 @@ TEST(basic, sync_wait_rethrows_an_environment_specific_error) {
   EXPECT_THROW((void)bexec::this_thread::sync_wait(std::move(work)), int);
 }
 
+TEST(basic, sync_wait_deduplicates_owned_errors) {
+  struct errors {
+    using completion_signatures = bexec::completion_signatures<
+        bexec::set_error_t(const int&), bexec::set_error_t(int),
+        bexec::set_error_t(const std::exception_ptr&)>;
+  };
+  using stored = bexec::this_thread::detail::sync_wait_error_variant_t<errors>;
+  static_assert(std::same_as<stored, std::variant<int, std::exception_ptr>>);
+}
+
 }  // namespace bexec_tests

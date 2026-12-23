@@ -284,10 +284,18 @@ using let_completion_signatures_for_env_t =
     typename let_completion_signatures_for_env<
         Tag, Fn, Env, sender_completion_signatures_t<Sender, Env>>::type;
 
+// An error may be borrowed for the duration of set_error. Storage must own
+// the payload and coalesce references to the same object type.
 template <class Sender, class... Env>
-using sender_errors_with_exception_t =
-    unique_type_list_t<concat_type_lists_t<sender_error_types_t<Sender, Env...>,
-                                           type_list<std::exception_ptr>>>;
+using sender_stored_error_types_t =
+    gather_signatures_t<set_error_t,
+                        sender_completion_signatures_t<Sender, Env...>,
+                        std::decay_t, type_list>;
+
+template <class Sender, class... Env>
+using sender_errors_with_exception_t = unique_type_list_t<
+    concat_type_lists_t<sender_stored_error_types_t<Sender, Env...>,
+                        type_list<std::exception_ptr>>>;
 
 template <class Signature>
 struct decayed_completion_signature;

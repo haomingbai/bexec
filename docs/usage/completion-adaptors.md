@@ -121,6 +121,12 @@ as-is.
 removed from the variant type. Errors and stopped completion are forwarded
 unchanged.
 
+The alternatives come from the upstream signatures in the receiver's
+environment. For example, a future that normally delivers an `int` may have
+an `upon_error` handler returning a `double`. If stop registration can fail,
+the variant includes both `std::tuple<int>` and `std::tuple<double>`. The
+recovery value keeps its original type.
+
 ```cpp
 auto s = bexec::into_variant(maybe_int_or_string());
 // If maybe_int_or_string can complete as set_value(int) or set_value(std::string)

@@ -149,4 +149,32 @@ TEST(integration, scheduling_preserves_future_recovery_alternatives) {
   EXPECT_TRUE(bexec::this_thread::sync_wait(scope.join()));
 }
 
+TEST(integration, on_failed_return_schedule_reports_on_the_target_thread) {
+  struct receiver : any_receiver {
+    std::thread::id* delivered_on;
+    auto get_env() const noexcept {
+      return bexec::env_with_scheduler{failed_schedule{}, bexec::empty_env{}};
+    }
+    void set_error(std::exception_ptr error) noexcept {
+      *delivered_on = std::this_thread::get_id();
+      any_receiver::set_error(std::move(error));
+    }
+  };
+
+  bexec::run_loop target;
+  std::thread::id delivered_on;
+  auto state = std::make_shared<shared_state>();
+  auto work = bexec::on(target.get_scheduler(), bexec::just(42));
+  auto op = bexec::connect(std::move(work), receiver{{state}, &delivered_on});
+  bexec::start(op);
+  target.finish();
+  std::thread worker([&] { target.run(); });
+  const auto target_id = worker.get_id();
+  worker.join();
+
+  EXPECT_EQ(delivered_on, target_id);
+  ASSERT_TRUE(state->exception);
+  EXPECT_THROW(std::rethrow_exception(state->exception), std::runtime_error);
+}
+
 }  // namespace bexec_tests

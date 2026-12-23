@@ -374,11 +374,23 @@ loop queue; no `std::function` or heap allocation is needed for the scheduling
 path.
 
 `run()` blocks until `finish()` is requested and queued work has drained.
-Enqueue and finish publish before checking the waiter count. The single
-consumer registers before rechecking the queue and finish flag. These steps
-share a sequentially consistent order, so missing both publications would
-require a cycle. A visible waiter is notified under the wait mutex. All
-enqueues must happen before the single finish call.
+All enqueues must happen before the single finish call. Three mechanisms
+cover different parts of the protocol.
+
+1. **Detecting a waiter.** A producer publishes work or the finishing state,
+   then checks `waiting_`. The single consumer registers, then checks both
+   predicates. These operations share a sequentially consistent order. If
+   the producer misses registration, its publication precedes the consumer's
+   check. Both sides cannot miss each other.
+2. **Entering sleep.** The consumer holds the wait mutex from registration
+   until the condition variable atomically releases it and waits. A producer
+   that sees a waiter locks that mutex before notifying. This closes the gap
+   between a false predicate and sleep.
+3. **Returning safely.** A consumer can observe a publication while a producer
+   still needs the mutex or condition variable. The producer remains counted
+   through notification. Before closing the queue the consumer waits for
+   `producers_` to reach zero and checks for a final batch.
+
 `sync_wait` uses a local `run_loop` and a receiver environment that answers both
 `get_scheduler` and `get_delegation_scheduler` with that loop's scheduler.
 

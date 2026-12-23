@@ -26,9 +26,9 @@ sequenceDiagram
 
     U->>RL: run()
     RL->>Q: pop all, reverse → FIFO order
-    RL->>O1: op1.start() (scheduled first)
+    RL->>O1: op1.execute() (scheduled first)
     O1-->>RL: complete
-    RL->>O2: op2.start() (scheduled second)
+    RL->>O2: op2.execute() (scheduled second)
     O2-->>RL: complete
     Note over RL: queue drained, state → finished
 ```
@@ -79,11 +79,17 @@ Multiple `schedule` operations can be enqueued on the same `run_loop`:
 auto first = bexec::schedule(sched) | bexec::then([] { return 1; });
 auto second = bexec::schedule(sched) | bexec::then([] { return 2; });
 
-bexec::start(bexec::connect(std::move(first), receiver_a{}));
-bexec::start(bexec::connect(std::move(second), receiver_b{}));
+auto first_op = bexec::connect(std::move(first), receiver_a{});
+auto second_op = bexec::connect(std::move(second), receiver_b{});
+bexec::start(first_op);
+bexec::start(second_op);
 loop.finish();
 loop.run();
 ```
+
+The queue links the operation objects themselves. Keep both objects alive
+until their receivers complete. In this example, their lifetimes extend
+through the call to `run()`.
 
 ## `starts_on` and `on`
 

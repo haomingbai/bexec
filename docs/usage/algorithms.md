@@ -173,12 +173,15 @@ to the downstream receiver. The factory form is intentional: it avoids
 restarting the same operation state (which would be invalid for many senders),
 and works for move-only senders.
 
-The implementation uses an epoch counter to coordinate the thread returning from
-`start(child_op)` with the thread running the child completion callback. This
-keeps synchronous children such as `just()` from recursively growing the stack,
-while still allowing asynchronous completions to continue the loop.
+Each iteration waits for two events. The call to `start(child_op)` must return
+and the child must store its completion. The first arrival advances the epoch.
+The second processes the result. An inline callback therefore leaves the next
+iteration to the existing loop, keeping stack use bounded. If `start` returns
+first, the later callback can continue the loop on its own thread.
 
 ### Error and Stop Propagation
 
-Child errors and stopped signals are propagated directly to the receiver.
-Cancellation is checked through the receiver environment before each iteration.
+The child sees the downstream environment. Its error and stopped completions
+skip the predicate and propagate to the receiver. This includes errors that
+depend on the environment, such as a future failing to register a stop callback.
+The loop also checks cancellation before each iteration.

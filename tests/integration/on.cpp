@@ -8,10 +8,12 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include <bexec/counting_scope.hpp>
 #include <bexec/env.hpp>
 #include <bexec/just.hpp>
 #include <bexec/on.hpp>
 #include <bexec/run_loop.hpp>
+#include <bexec/sync_wait.hpp>
 #include <bexec/then.hpp>
 #include <memory>
 #include <thread>
@@ -100,6 +102,51 @@ TEST(integration, on_returns_schedule_failure) {
   back.finish();
   back.run();
   EXPECT_TRUE(state->exception);
+}
+
+namespace {
+struct recovery_receiver : any_receiver {
+  bexec::run_loop::scheduler back;
+  auto get_env() const noexcept {
+    return bexec::env_with_scheduler{back, failing_env{}};
+  }
+  void set_value(int) noexcept { ADD_FAILURE() << "unexpected original value"; }
+  void set_value(double value) noexcept {
+    EXPECT_EQ(value, 2.5);
+    state->signal = signal_kind::value;
+  }
+};
+}  // namespace
+
+TEST(integration, scheduling_preserves_future_recovery_alternatives) {
+  bexec::simple_counting_scope scope;
+  auto recovered = [&] {
+    return bexec::spawn_future(bexec::just(1), scope.get_token()) |
+           bexec::upon_error([](std::exception_ptr) noexcept { return 2.5; });
+  };
+
+  bexec::run_loop target, back;
+  auto state = std::make_shared<shared_state>();
+  recovery_receiver out{{state}, back.get_scheduler()};
+  using env = decltype(out.get_env());
+  using started =
+      decltype(bexec::starts_on(target.get_scheduler(), recovered()));
+  static_assert(bexec::completion_signatures_of_t<started, env>::count_of<
+                    bexec::set_value_t>() == 2);
+
+  auto work = bexec::on(target.get_scheduler(), recovered());
+  static_assert(bexec::completion_signatures_of_t<
+                    decltype(work), env>::count_of<bexec::set_value_t>() == 2);
+  auto op = bexec::connect(std::move(work), out);
+  bexec::start(op);
+  target.finish();
+  target.run();
+  EXPECT_EQ(state->signal, signal_kind::none);
+  back.finish();
+  back.run();
+  EXPECT_EQ(state->signal, signal_kind::value);
+  scope.close();
+  EXPECT_TRUE(bexec::this_thread::sync_wait(scope.join()));
 }
 
 }  // namespace bexec_tests

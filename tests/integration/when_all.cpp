@@ -8,13 +8,17 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include <bexec/counting_scope.hpp>
 #include <bexec/just.hpp>
 #include <bexec/on.hpp>
+#include <bexec/repeat_until.hpp>
 #include <bexec/run_loop.hpp>
+#include <bexec/sync_wait.hpp>
 #include <bexec/then.hpp>
 #include <bexec/when_all.hpp>
 #include <memory>
 #include <thread>
+#include <tuple>
 
 #include "test_support.hpp"
 
@@ -111,6 +115,28 @@ TEST(integration, when_all_waits_for_internal_stop) {
   EXPECT_EQ(trace.count, 1);
   EXPECT_EQ(trace.result, signal_kind::stopped);
   EXPECT_FALSE(trace.nested);
+}
+
+TEST(integration, when_all_connects_nested_work_with_builtin_stop_tokens) {
+  bexec::counting_scope scope;
+  auto token = scope.get_token();
+  auto work = bexec::when_all(
+      bexec::when_all(bexec::just(1)),
+      bexec::repeat_until([]() noexcept { return bexec::just(2); },
+                          []() noexcept { return true; }),
+      bexec::spawn_future(bexec::just(3), token));
+  auto result = bexec::this_thread::sync_wait(std::move(work));
+  ASSERT_TRUE(result);
+  EXPECT_EQ(*result, std::make_tuple(1, 2, 3));
+
+  // associate adds the scope's stop token to sync_wait's own token.
+  auto nested = bexec::when_all(bexec::when_all(bexec::just(42)));
+  auto scoped =
+      bexec::this_thread::sync_wait(bexec::associate(std::move(nested), token));
+  ASSERT_TRUE(scoped);
+  EXPECT_EQ(*scoped, std::make_tuple(42));
+  scope.close();
+  EXPECT_TRUE(bexec::this_thread::sync_wait(scope.join()));
 }
 
 }  // namespace bexec_tests

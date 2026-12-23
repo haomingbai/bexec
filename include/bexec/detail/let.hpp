@@ -43,7 +43,7 @@ class let_child_receiver {
   // (child operation types are computed inside let_operation's own
   // definition). A deduced decltype(auto) return would force the body —
   // and its parent_->receiver() access — to be instantiated too early.
-  using env_type = decltype(bexec::get_env(std::declval<Receiver&>()));
+  using env_type = receiver_env_t<Receiver>;
 
  public:
   explicit let_child_receiver(Operation& parent) : parent_(&parent) {}
@@ -142,7 +142,7 @@ template <class Tag, class Operation, class Receiver>
 class let_receiver {
   // See let_child_receiver: the env type must be nameable while Operation
   // is incomplete, so it is spelled out from Receiver alone.
-  using env_type = decltype(bexec::get_env(std::declval<Receiver&>()));
+  using env_type = receiver_env_t<Receiver>;
 
  public:
   explicit let_receiver(Operation& parent) : parent_(&parent) {}
@@ -189,9 +189,13 @@ class let_operation {
   using upstream_operation_type = decltype(bexec::connect(
       std::declval<Sender>(), std::declval<upstream_receiver_type>()));
   using child_receiver_type = let_child_receiver<operation_type, Receiver>;
+  // A signal can exist only in this environment (e.g. registration failure).
+  // Reserve storage for the same alternatives that the upstream can deliver.
+  using upstream_completions =
+      sender_completion_signatures_t<Sender, receiver_env_t<Receiver>>;
   using child_operation_list =
       let_child_operation_list_t<Tag, Fn, child_receiver_type,
-                                 sender_completion_signatures_t<Sender>>;
+                                 upstream_completions>;
   using child_operations_type = operation_storage<child_operation_list>;
 
   template <class SenderArg, class FnArg>

@@ -110,6 +110,9 @@ concept receiver = std::move_constructible<std::remove_cvref_t<Receiver>>;
 
 namespace detail {
 
+template <class Receiver>
+using receiver_env_t = decltype(bexec::get_env(std::declval<Receiver&>()));
+
 template <class Receiver, class Signature>
 struct valid_completion_for : std::false_type {};
 

@@ -20,6 +20,7 @@
 #include <gtest/gtest.h>
 
 #include <bexec/completion_signatures.hpp>
+#include <bexec/just.hpp>
 #include <bexec/receiver.hpp>
 #include <concepts>
 #include <exception>
@@ -144,6 +145,28 @@ struct failing_env {
 };
 struct failing_receiver : any_receiver {
   failing_env get_env() const noexcept { return {}; }
+};
+
+// This sender changes its value type when connected to failing_receiver.
+// A stale int alternative can silently truncate the double during storage.
+struct env_value_sender {
+  using completion_signatures =
+      bexec::completion_signatures<bexec::set_value_t(int)>;
+
+  template <class Env>
+  using value_type =
+      std::conditional_t<std::same_as<Env, failing_env>, double, int>;
+
+  template <class Self, class Env>
+  static consteval auto get_completion_signatures() {
+    return bexec::completion_signatures<bexec::set_value_t(value_type<Env>)>{};
+  }
+
+  template <class Receiver>
+  auto connect(Receiver receiver) const noexcept {
+    using value = value_type<decltype(bexec::get_env(receiver))>;
+    return bexec::just(static_cast<value>(2.5)).connect(std::move(receiver));
+  }
 };
 
 template <class Env>

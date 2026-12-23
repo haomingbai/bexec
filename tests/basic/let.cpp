@@ -269,4 +269,21 @@ TEST(basic, let_value_fn_throws) {
   EXPECT_TRUE(static_cast<bool>(state->exception));
 }
 
+TEST(basic, let_value_selects_the_child_operation_for_the_receiver_env) {
+  const auto work =
+      bexec::let_value(env_value_sender{},
+                       [](auto value) noexcept { return bexec::just(value); });
+  struct receiver : failing_receiver {
+    void set_value(double value) noexcept {
+      EXPECT_EQ(value, 2.5);
+      state->signal = signal_kind::value;
+    }
+    void set_value(int) = delete;
+  };
+  receiver out;
+  auto op = bexec::connect(work, out);
+  bexec::start(op);
+  EXPECT_EQ(out.state->signal, signal_kind::value);
+}
+
 }  // namespace bexec_tests

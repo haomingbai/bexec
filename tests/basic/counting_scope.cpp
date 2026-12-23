@@ -20,9 +20,11 @@
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <utility>
 
 #include "test_support.hpp"
@@ -939,6 +941,46 @@ TEST(basic, future_pre_stopped_registration_preserves_ready_results) {
     EXPECT_EQ(t.count, 1);
     s.close();
   }
+}
+
+namespace {
+// The combined token registers via a named base token, unlike direct use.
+struct overload_token {
+  bool stop_requested() const noexcept { return false; }
+  template <class Fn>
+  struct callback_type {
+    callback_type(const overload_token&, Fn) noexcept {}
+    callback_type(overload_token&, Fn) { throw std::bad_alloc{}; }
+  };
+};
+struct overload_env {
+  overload_token query(bexec::get_stop_token_t) const noexcept { return {}; }
+};
+struct overload_receiver : any_receiver {
+  overload_env get_env() const noexcept { return {}; }
+};
+}  // namespace
+
+TEST(basic, counting_scope_uses_combined_token_for_registration_errors) {
+  bexec::counting_scope scope;
+  auto token = scope.get_token();
+  auto future = bexec::spawn_future(bexec::just(), token);
+  using plain =
+      bexec::completion_signatures_of_t<decltype(future), overload_env>;
+  static_assert(plain::count_of<bexec::set_error_t>() == 0);
+  // Detached work has no receiver for a registration error.
+  static_assert(!std::is_invocable_v<decltype(bexec::spawn), decltype(future),
+                                     decltype(token), overload_env>);
+  auto work = bexec::associate(std::move(future), token);
+  using wrapped =
+      bexec::completion_signatures_of_t<decltype(work), overload_env>;
+  static_assert(wrapped::count_of<bexec::set_error_t>() == 1);
+  auto state = std::make_shared<shared_state>();
+  auto op = bexec::connect(std::move(work), overload_receiver{{state}});
+  bexec::start(op);
+  ASSERT_TRUE(state->exception);
+  EXPECT_THROW(std::rethrow_exception(state->exception), std::bad_alloc);
+  scope.close();
 }
 
 }  // namespace bexec_tests

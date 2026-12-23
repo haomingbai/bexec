@@ -497,7 +497,8 @@ struct spawn_t {
   template <sender Sender, scope_token Token, class Env>
     requires detail::spawnable_sender_v<
                  detail::remove_cvref_t<decltype(detail::wrap_scope_sender(
-                     std::declval<const Token&>(), std::declval<Sender>()))>> &&
+                     std::declval<const Token&>(), std::declval<Sender>()))>,
+                 Env> &&
              std::copy_constructible<detail::remove_cvref_t<Env>> &&
              std::constructible_from<detail::remove_cvref_t<Sender>, Sender>
   void operator()(Sender&& sender, Token token, Env&& env) const {

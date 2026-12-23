@@ -44,6 +44,26 @@ class scope_stop_token;
 
 template <class BaseToken, class Callback>
 class scope_stop_callback {
+  struct callback_ref {
+    scope_stop_callback* self;
+
+    void operator()() const noexcept { self->call_once(); }
+  };
+
+  using scope_callback_type = inplace_stop_token::callback_type<callback_ref>;
+  using base_callback_type =
+      typename BaseToken::template callback_type<callback_ref>;
+
+  // Both registrations see named tokens. A custom token may select a
+  // different constructor for a mutable lvalue than for a temporary.
+  template <class Arg>
+  static constexpr bool nothrow_registration =
+      std::is_nothrow_constructible_v<std::decay_t<Callback>, Arg> &&
+      std::is_nothrow_constructible_v<scope_callback_type, inplace_stop_token&,
+                                      callback_ref> &&
+      std::is_nothrow_constructible_v<base_callback_type, BaseToken&,
+                                      callback_ref>;
+
  public:
   scope_stop_callback(const scope_stop_callback&) = delete;
   scope_stop_callback& operator=(const scope_stop_callback&) = delete;
@@ -51,24 +71,17 @@ class scope_stop_callback {
   scope_stop_callback& operator=(scope_stop_callback&&) = delete;
 
   template <class CallbackArg>
-  scope_stop_callback(inplace_stop_token scope_token, BaseToken base_token,
-                      CallbackArg&& callback)
+  scope_stop_callback(
+      scope_stop_token<BaseToken> token,
+      CallbackArg&& callback) noexcept(nothrow_registration<CallbackArg>)
       : callback_(std::forward<CallbackArg>(callback)) {
-    scope_callback_.emplace(scope_token, callback_ref{this});
-    base_callback_.emplace(base_token, callback_ref{this});
+    // Either registration may invoke inline. If the second throws, the
+    // first unregisters before the callback it refers to is destroyed.
+    scope_callback_.emplace(token.scope_token_, callback_ref{this});
+    base_callback_.emplace(token.base_token_, callback_ref{this});
   }
 
-  template <class CallbackArg>
-  scope_stop_callback(const scope_stop_token<BaseToken>& token,
-                      CallbackArg&& callback);
-
  private:
-  struct callback_ref {
-    scope_stop_callback* self;
-
-    void operator()() const noexcept { self->call_once(); }
-  };
-
   void call_once() noexcept {
     bool expected = false;
     if (!called_.compare_exchange_strong(expected, true,
@@ -79,11 +92,6 @@ class scope_stop_callback {
 
     callback_();
   }
-
-  using scope_callback_type =
-      typename inplace_stop_token::template callback_type<callback_ref>;
-  using base_callback_type =
-      typename BaseToken::template callback_type<callback_ref>;
 
   std::decay_t<Callback> callback_;
   std::atomic_bool called_{false};
@@ -112,13 +120,6 @@ class scope_stop_token {
   inplace_stop_token scope_token_;
   BaseToken base_token_;
 };
-
-template <class BaseToken, class Callback>
-template <class CallbackArg>
-scope_stop_callback<BaseToken, Callback>::scope_stop_callback(
-    const scope_stop_token<BaseToken>& token, CallbackArg&& callback)
-    : scope_stop_callback(token.scope_token_, token.base_token_,
-                          std::forward<CallbackArg>(callback)) {}
 
 template <class BaseEnv>
 class env_with_scope_stop_token {
@@ -355,10 +356,11 @@ struct spawn_completion_signatures_ok<completion_signatures<Signatures...>>
     : std::bool_constant<(spawn_completion_signature_ok<Signatures>::value &&
                           ...)> {};
 
-template <class Sender>
+template <class Sender, class Env = empty_env>
 inline constexpr bool spawnable_sender_v =
-    sender<Sender> && spawn_completion_signatures_ok<
-                          bexec::completion_signatures_of_t<Sender>>::value;
+    sender<Sender> &&
+    spawn_completion_signatures_ok<
+        bexec::completion_signatures_of_t<Sender, remove_cvref_t<Env>>>::value;
 
 template <class Operation, class Env>
 class spawn_receiver {

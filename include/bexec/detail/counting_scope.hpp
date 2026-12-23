@@ -82,7 +82,10 @@ class scope_stop_sender {
 
   template <class Self, class Env>
   [[nodiscard]] static consteval auto get_completion_signatures() {
-    return bexec::completion_signatures_of_t<Sender, Env>{};
+    // Match scope_stop_receiver::get_env(). Registering with the combined
+    // token can add an error even if the original token alone cannot.
+    using child_env = env_with_scope_stop_token<remove_cvref_t<Env>>;
+    return bexec::completion_signatures_of_t<Sender, child_env>{};
   }
 
   scope_stop_sender(Sender sender, inplace_stop_token scope_token)

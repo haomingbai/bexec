@@ -95,12 +95,13 @@ auto operation = bexec::connect(compute(loop), receiver{});
 bexec::start(operation);
 ```
 
-`connect` is only available on rvalue tasks. This enforces a one-to-one
-relationship between a task and its receiver: a coroutine frame is registered
-exactly once and can never be resumed twice. The returned operation state
-takes ownership of the coroutine frame and destroys it; when the coroutine
-reaches its final suspend point it delivers its stored result through
-`set_value`, `set_error`, or `set_stopped` on the connected receiver.
+`connect` consumes an rvalue task. Its operation state owns the coroutine
+frame and registers one receiver. At final suspend, a successful return
+delivers `set_value` and an uncaught exception delivers `set_error`.
+
+If an awaited sender stops, the promise delivers `set_stopped` at the
+`co_await` point. The coroutine stays suspended there. Code after that
+await does not run, and destroying the operation releases the frame.
 
 Tasks remain lazy and move-only, and the root API is unchanged for tasks that
 were never connected:

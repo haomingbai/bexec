@@ -584,10 +584,12 @@ stopped completion invokes `promise.unhandled_stopped()` and transfers to the
 stored continuation.
 
 `task<T>` remains lazy and retains `start()`, `done()`, and `result()`. Its
-promise inherits the sender-awaiting mixin, and rvalue tasks can be awaited by
-other tasks through symmetric continuation transfer. A task waiting for an
-asynchronous operation must remain alive and must not be manually resumed.
-Cancellation-owned lifetime is intentionally not implemented.
+promise inherits the sender-awaiting mixin. Awaiting an rvalue task uses
+the sender bridge. The connected task delivers a value or error at final
+suspend. If a child stops, the task reports stopped while suspended at the
+await point. A task waiting for an asynchronous operation must remain alive
+and must not be manually resumed. Its promise does not inherit the connecting
+receiver's stop token.
 
 `generator<T>` is a separate synchronous coroutine type. It is a move-only,
 single-pass input range using `default_sentinel_t`; each `co_yield` stores one

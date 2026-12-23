@@ -206,6 +206,11 @@ bexec::let_stopped(sender, fn)
 
 ## Completion Signatures
 
+Both the upstream sender and the selected child see the downstream receiver's
+environment. For example, a future can report `std::exception_ptr` when its stop
+callback registration can throw. In that environment, `let_error` can recover
+from the registration failure even if the future's producer always succeeds.
+
 The child sender's completion signatures become the result. Non-selected upstream
 completions are preserved as-is. When exceptions are enabled, exceptions thrown
 by the callable or during child sender connection are delivered as

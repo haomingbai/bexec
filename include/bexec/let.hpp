@@ -74,7 +74,9 @@ class let_sender {
 
   template <class Self, class Env>
   [[nodiscard]] static consteval auto get_completion_signatures() {
-    return detail::let_completion_signatures_for_env_t<Tag, Fn, Sender, Env>{};
+    using upstream = detail::adaptor_upstream_t<Self, Sender>;
+    return detail::let_completion_signatures_for_env_t<Tag, Fn, upstream,
+                                                       Env>{};
   }
 
   template <class SenderArg, class FnArg>

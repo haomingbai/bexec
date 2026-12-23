@@ -36,6 +36,14 @@ inline constexpr bool dependent_false = false;
 template <class T>
 using remove_cvref_t = std::remove_cv_t<std::remove_reference_t<T>>;
 
+// Adaptors with connect() && and connect() const& move their upstream only
+// for a non-const rvalue. The selected overload can change its signatures.
+template <class Self, class Sender>
+using adaptor_upstream_t =
+    std::conditional_t<std::is_lvalue_reference_v<Self> ||
+                           std::is_const_v<std::remove_reference_t<Self>>,
+                       const Sender&, Sender>;
+
 template <class... Ts>
 using decayed_tuple = std::tuple<std::decay_t<Ts>...>;
 
@@ -634,7 +642,9 @@ using into_variant_value_variant_t = value_variant_from_tuple_list_t<
 
 template <class Sender, class... Env>
 using into_variant_value_signature_list_t =
-    type_list<set_value_t(into_variant_value_variant_t<Sender, Env...>)>;
+    maybe_type_list_t<(sender_value_completion_count_v<Sender, Env...> != 0),
+                      set_value_t(
+                          into_variant_value_variant_t<Sender, Env...>)>;
 
 template <class Variant, class TupleList>
 struct variant_all_tuples_nothrow;

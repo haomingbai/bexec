@@ -14,6 +14,7 @@
 
 #include <bexec/completion_signatures.hpp>
 #include <bexec/env.hpp>
+#include <bexec/into_variant.hpp>
 #include <bexec/just.hpp>
 #include <bexec/let.hpp>
 #include <bexec/operation_state.hpp>
@@ -196,6 +197,31 @@ TEST(basic, completion_signature_contracts) {
   source.request_stop();
   EXPECT_TRUE(token_from_object.stop_requested());
   EXPECT_TRUE(token_from_query.stop_requested());
+}
+
+namespace {
+struct qualified_metadata {
+  using completion_signatures =
+      bexec::completion_signatures<bexec::set_value_t(int)>;
+  template <class Self, class Env>
+  static consteval auto get_completion_signatures() {
+    if constexpr (std::same_as<Self, const qualified_metadata&>) {
+      return bexec::completion_signatures<bexec::set_stopped_t()>{};
+    } else {
+      return completion_signatures{};
+    }
+  }
+};
+}  // namespace
+
+TEST(basic, adaptor_signatures_follow_const_and_consuming_connections) {
+  using work = decltype(bexec::into_variant(qualified_metadata{}));
+  static_assert(!bexec::sends_stopped<work>);
+  static_assert(bexec::sends_stopped<work&>);
+  static_assert(bexec::sends_stopped<const work&>);
+  static_assert(bexec::sends_stopped<const work&&>);
+  static_assert(
+      std::same_as<bexec::value_types_of_t<const work&>, bexec::type_list<>>);
 }
 
 }  // namespace bexec_tests

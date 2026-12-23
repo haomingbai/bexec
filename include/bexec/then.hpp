@@ -77,8 +77,9 @@ class completion_adaptor_sender {
 
   template <class Self, class Env>
   [[nodiscard]] static consteval auto get_completion_signatures() {
+    using upstream = detail::adaptor_upstream_t<Self, Sender>;
     return typename detail::completion_adaptor_completion_signatures<
-        Tag, Fn, detail::sender_completion_signatures_t<Sender, Env>>::type{};
+        Tag, Fn, detail::sender_completion_signatures_t<upstream, Env>>::type{};
   }
 
   template <class SenderArg, class FnArg>

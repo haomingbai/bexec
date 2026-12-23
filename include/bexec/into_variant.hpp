@@ -83,10 +83,10 @@ template <class Sender>
 class into_variant_sender {
   // Use the upstream's actual value alternatives for both connect overloads.
   // A stale variant can silently convert a new alternative to an existing one.
-  template <class Receiver>
+  template <class Receiver, class Upstream = Sender>
   using wrapped_receiver = detail::into_variant_receiver<
       Receiver, detail::into_variant_value_variant_t<
-                    Sender, detail::receiver_env_t<Receiver>>>;
+                    Upstream, detail::receiver_env_t<Receiver>>>;
 
  public:
   using completion_signatures =
@@ -95,7 +95,8 @@ class into_variant_sender {
 
   template <class Self, class Env>
   [[nodiscard]] static consteval auto get_completion_signatures() {
-    return detail::into_variant_completion_signatures_t<Sender, Env>{};
+    using upstream = detail::adaptor_upstream_t<Self, Sender>;
+    return detail::into_variant_completion_signatures_t<upstream, Env>{};
   }
 
   template <class SenderArg>
@@ -126,9 +127,10 @@ class into_variant_sender {
   auto connect(Receiver receiver) const& noexcept(
       std::is_nothrow_copy_constructible_v<Sender> &&
       std::is_nothrow_move_constructible_v<Receiver> &&
-      noexcept(bexec::connect(std::declval<const Sender&>(),
-                              std::declval<wrapped_receiver<Receiver>>()))) {
-    using wrapped_type = wrapped_receiver<Receiver>;
+      noexcept(bexec::connect(
+          std::declval<const Sender&>(),
+          std::declval<wrapped_receiver<Receiver, const Sender&>>()))) {
+    using wrapped_type = wrapped_receiver<Receiver, const Sender&>;
     using operation_type = decltype(bexec::connect(
         std::declval<const Sender&>(), std::declval<wrapped_type>()));
 

@@ -500,17 +500,27 @@ Cancellation is checked through the receiver environment before each iteration.
 - an optional error `std::variant`,
 - in-place optional storage for each child value tuple.
 
-The state is a direct member of the operation state. Child receivers store a
-pointer to it; they do not share-own it. This relies on the P2300 operation
-lifetime rule that the operation state remains alive until completion.
+The operation owns the state. Child receivers borrow it, and downstream
+delivery may destroy it immediately. Two separate atomic decisions govern
+that lifetime.
 
-All child operations are started. On the first error or stopped signal,
-`when_all` records that terminal state and requests stop through the shared stop
-source. A downstream stop request is also registered with the internal stop
-source before children are started, so children receive cancellation through
-their environment even when the final receiver's stop token is requested.
+**Selecting the result.** The first child to report an error or stopped wins
+the terminal flag and requests stop for its siblings. Each child writes its
+own value slot. Only the winner can write the shared error slot. The flag
+alone does not publish the error, since the write happens after the claim.
 
-The final receiver is completed only after all started children have finished.
+**Authorizing delivery.** Each child holds one count until its final
+`arrive()`, including any request to stop siblings. The external callback
+must acquire an additional count before invoking the internal stop source.
+It can do so only while the count is positive. If the last arrival wins
+the race, callback removal waits for the external callback to return.
+
+The thread that decrements the count to zero acquires the preceding slot
+writes and removes the callback before delivering. This includes the case
+where the internal stop request finishes every child synchronously. The
+group can deliver inside the outer stop callback once the internal request
+has returned.
+
 If the first terminal state was an error, the receiver gets the stored error as
 its original error type. If it was stopped, the receiver gets `set_stopped()`.
 If all children succeed, the stored value tuples are concatenated and delivered

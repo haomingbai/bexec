@@ -7,49 +7,28 @@ children have finished.
 
 ### Execution Model
 
+For example, cancellation can complete the last child inline. The group
+keeps the internal stop source alive until that request returns.
+
 ```mermaid
 sequenceDiagram
-    participant WA as when_all_state
-    participant SS as Shared Stop Source
-    participant C1 as Child 1
-    participant C2 as Child 2
-    participant C3 as Child 3
-    participant DR as Downstream Receiver
-
-    WA->>SS: create shared stop source
-    WA->>C1: start(child_1)
-    WA->>C2: start(child_2)
-    WA->>C3: start(child_3)
-
-    C1-->>WA: set_value(v1...) ✓
-    C2-->>WA: set_value(v2...) ✓
-    C3-->>WA: set_error(e) ❌ (first error)
-
-    WA->>SS: request_stop()
-    Note over C1,C2: Already completed, no effect
-    Note over C3: Already completed, no effect
-
-    WA->>DR: set_error(e)
-```
-
-```mermaid
-stateDiagram-v2
-    [*] --> Starting: start()
-    Starting --> Waiting: all children started
-    state Waiting {
-        [*] --> Collecting
-        Collecting --> FirstError: child set_error(e)
-        Collecting --> FirstStopped: child set_stopped()
-        Collecting --> AllSuccess: all set_value(...)
-
-        FirstError --> Draining: request_stop()
-        FirstStopped --> Draining: request_stop()
-
-        Draining --> DrainDone: all children finished
-    }
-    AllSuccess --> Done: set_value(concat...)
-    DrainDone --> Done: set_error(e) / set_stopped()
-    Done --> [*]
+    participant Outer as Downstream stop source
+    participant Group as when_all
+    participant Inner as Internal stop source
+    participant Child as Last child
+    participant Out as Receiver
+    Outer->>Group: Forward stop
+    Group->>Group: Count the forwarder (1 to 2)
+    Group->>Inner: request_stop()
+    Inner->>Child: Invoke callback
+    Child-->>Group: set_stopped()
+    Group->>Group: Child arrives (2 to 1)
+    Child-->>Inner: Callback returns
+    Inner-->>Group: Request returns
+    Group->>Group: Forwarder arrives (1 to 0)
+    Group->>Outer: Remove callback
+    Group->>Out: set_stopped()
+    Note over Out: May destroy the operation now
 ```
 
 ### Basic Usage

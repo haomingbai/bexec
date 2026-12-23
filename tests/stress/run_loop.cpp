@@ -12,8 +12,11 @@
 #include <barrier>
 #include <bexec/run_loop.hpp>
 #include <bexec/scheduler.hpp>
+#include <chrono>
+#include <deque>
 #include <memory>
 #include <mutex>
+#include <semaphore>
 #include <thread>
 #include <vector>
 
@@ -73,8 +76,9 @@ TEST(stress, run_loop_multi_producer_queue) {
             thread_count * operations_per_thread);
 }
 
-// No hang observed on x86-64. The C++20 model permits both acquire
-// checks to miss the other publication. CTest bounds a missed wakeup.
+// Release both threads at the end of the last callback. The consumer may
+// still be draining or may reach its next wait before finish() publishes.
+// This does not force a particular interleaving inside the wait protocol.
 TEST(stress, run_loop_finish_races_last_item) {
   struct rendezvous {
     std::barrier<>* gate;
@@ -92,6 +96,36 @@ TEST(stress, run_loop_finish_races_last_item) {
     loop.finish();
     runner.join();
   }
+}
+
+TEST(stress, run_loop_empty_queue_wakes_for_each_single_enqueue) {
+  struct receiver {
+    std::binary_semaphore& completed;
+    void set_value() noexcept { completed.release(); }
+    void set_stopped() noexcept { ADD_FAILURE(); }
+  };
+
+  bexec::run_loop loop;
+  std::binary_semaphore completed{0};
+  auto work = bexec::schedule(loop.get_scheduler());
+  using operation = decltype(bexec::connect(work, receiver{completed}));
+  std::deque<operation> operations;
+  std::thread runner([&] { loop.run(); });
+
+  // Keep exactly one item outstanding. A second publication or finish()
+  // could otherwise hide a lost wakeup. Retain every node until run exits.
+  const int rounds = stress_iterations(512);
+  for (int i = 0; i < rounds; ++i) {
+    auto& op = operations.emplace_back(loop, receiver{completed});
+    bexec::start(op);
+    if (!completed.try_acquire_for(std::chrono::seconds(5))) {
+      ADD_FAILURE() << "single enqueue did not wake the consumer in round "
+                    << i;
+      break;
+    }
+  }
+  loop.finish();
+  runner.join();
 }
 
 }  // namespace bexec_tests

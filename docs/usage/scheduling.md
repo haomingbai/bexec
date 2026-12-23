@@ -144,6 +144,8 @@ Connecting an `on` sender is ill-formed when the receiver environment has no
 `bexec::this_thread::sync_wait(sender)` runs a local `run_loop` on the calling
 thread. It returns `std::optional<std::tuple<...>>` on success and
 `std::nullopt` on stopped. It throws errors and rethrows `std::exception_ptr`.
+If the sender passes an error by reference, the wait receiver stores its own
+copy before the sender's completion call returns.
 
 Both wait functions compute their value and error types using the local
 scheduler and stop token. These can enable signals absent from a sender's

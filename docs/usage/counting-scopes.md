@@ -10,9 +10,11 @@ an association count; `counting_scope` adds cooperative cancellation via
 stateDiagram-v2
     [*] --> open
 
-    open --> open_joining: join() started
+    open --> open_joining: join() started and count > 0
+    open --> joined: join() started and count == 0
     open --> closed: close()
-    open_joining --> closed_joining: close() or count == 0
+    open_joining --> closed_joining: close()
+    open_joining --> joined: count == 0
     closed --> closed_joining: join() started and count > 0
     closed --> joined: join() started and count == 0
     closed_joining --> joined: count == 0
@@ -20,7 +22,7 @@ stateDiagram-v2
     note right of open: Can accept work
     note right of open_joining: Can accept work while join waits
     note right of closed: New work rejected<br/>Existing work still valid
-    note right of joined: Scope can be safely destroyed
+    note right of joined: Count is zero. Scheduled join callbacks may still be pending.
 
     joined --> [*]
 ```
@@ -55,8 +57,11 @@ auto result = bexec::this_thread::sync_wait(std::move(associated));
 wraps and connects the child into heap-backed state, then attempts association.
 If association succeeds, it starts that already-connected operation. If the
 scope rejects the association, the child is destroyed without being started.
-Detached spawned senders must complete only with `set_value()` and/or
-`set_stopped()`.
+Detached work can only deliver `set_value()` or `set_stopped()`. The check
+uses the environment seen by the wrapped sender. With `counting_scope`, that
+includes a token combining the scope and receiver stop requests. A future
+whose callback registration can throw in that environment needs a consumer
+that handles errors, such as `sync_wait` with a suitable sender.
 
 ```mermaid
 sequenceDiagram
@@ -73,18 +78,17 @@ sequenceDiagram
 
     alt Association accepted
         H->>CH: start
-        Note over H,CH: Detached, eagerly started
+        CH-->>H: set_value() / set_stopped()
+        Note over H,CH: Wait for both terminal delivery and start returning, in either order
+        H->>H: destroy + deallocate
+        H->>SC: release saved association
     else Association rejected
         H->>H: destroy + deallocate
     end
-
-    CH-->>H: set_value() / set_stopped()
-    H->>SC: disassociate()
-    H->>H: destroy + deallocate
 ```
 
 ```cpp
-bexec::spawn(bexec::just() | bexec::then([] {
+bexec::spawn(bexec::just() | bexec::then([]() noexcept {
     // Fire-and-forget work
 }), token);
 ```
@@ -111,9 +115,16 @@ sequenceDiagram
     alt Association OK
         ST->>CH: start(child operation)
         SF-->>U: future_sender
-        U->>ST: sync_wait / connect + start
-        CH-->>ST: terminal signal
-        ST-->>U: result
+        alt Consume
+            U->>ST: connect + start
+            CH-->>ST: terminal signal (may already be stored)
+            ST-->>U: result or cancellation
+        else Abandon before completion
+            U->>ST: destroy future_sender
+            ST->>CH: request_stop()
+            Note over ST,CH: Keep state until stop returns and the child completes
+        end
+        Note over ST: Last user frees storage, then releases the association
     else Scope closed/joined
         ST->>ST: store set_stopped()
         SF-->>U: future_sender
@@ -121,11 +132,6 @@ sequenceDiagram
         ST-->>U: nullopt (stopped)
     end
 
-    alt Abandon (destroy future before complete)
-        U->>ST: ~future_sender()
-        ST->>CH: request_stop()
-        Note over ST: Association held until child completes
-    end
 ```
 
 ```cpp

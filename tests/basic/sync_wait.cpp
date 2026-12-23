@@ -10,9 +10,11 @@
 
 #include <bexec/just.hpp>
 #include <bexec/sync_wait.hpp>
+#include <bexec/then.hpp>
 #include <exception>
 #include <stdexcept>
 #include <tuple>
+#include <variant>
 
 #include "test_support.hpp"
 
@@ -60,6 +62,69 @@ TEST(basic, sync_wait_error_construction_and_rethrow) {
     }
     EXPECT_TRUE(caught);
   }
+}
+
+namespace {
+template <class Sender>
+concept accepts_plain_wait =
+    requires(Sender s) { bexec::this_thread::sync_wait(std::move(s)); };
+
+struct wait_sensitive_sender {
+  using completion_signatures =
+      bexec::completion_signatures<bexec::set_stopped_t()>;
+  bool fail;
+
+  template <class Self, class Env>
+  static consteval auto get_completion_signatures() {
+    if constexpr (requires(const Env& env) { bexec::get_scheduler(env); }) {
+      return bexec::completion_signatures<bexec::set_value_t(int),
+                                          bexec::set_value_t(double),
+                                          bexec::set_error_t(int)>{};
+    } else {
+      return completion_signatures{};
+    }
+  }
+
+  template <class Receiver>
+  struct operation {
+    Receiver receiver;
+    bool fail;
+    void start() noexcept {
+      if constexpr (requires {
+                      bexec::get_scheduler(bexec::get_env(receiver));
+                    }) {
+        if (fail)
+          bexec::set_error(std::move(receiver), 41);
+        else
+          bexec::set_value(std::move(receiver), 2.5);
+      } else {
+        bexec::set_stopped(std::move(receiver));
+      }
+    }
+  };
+
+  template <class Receiver>
+  auto connect(Receiver receiver) const noexcept {
+    return operation<Receiver>{std::move(receiver), fail};
+  }
+};
+}  // namespace
+
+TEST(basic, sync_wait_selects_the_variant_for_multiple_actual_values) {
+  static_assert(!accepts_plain_wait<wait_sensitive_sender>);
+  auto value =
+      bexec::this_thread::sync_wait_with_variant(wait_sensitive_sender{false});
+  ASSERT_TRUE(value);
+  EXPECT_EQ(std::get<0>(std::get<std::tuple<double>>(*value)), 2.5);
+  EXPECT_THROW((void)bexec::this_thread::sync_wait_with_variant(
+                   wait_sensitive_sender{true}),
+               int);
+}
+
+TEST(basic, sync_wait_rethrows_an_environment_specific_error) {
+  auto work = wait_sensitive_sender{true} |
+              bexec::then([](auto value) noexcept { return double(value); });
+  EXPECT_THROW((void)bexec::this_thread::sync_wait(std::move(work)), int);
 }
 
 }  // namespace bexec_tests

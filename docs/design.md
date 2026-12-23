@@ -126,12 +126,14 @@ using errors = bexec::error_types_of_t<MySender>;
 constexpr bool can_stop = bexec::sends_stopped<MySender>;
 ```
 
-The query path is environment-aware: `completion_signatures_of_t<Sender, Env>`
-calls a standard-shaped static
-`Sender::get_completion_signatures<Sender, Env>()` when present, and otherwise
-falls back to the legacy nested `completion_signatures` member.
-`sender_to<Sender, Receiver>` checks the sender against the receiver's
-environment.
+`completion_signatures_of_t<S, Env>` first tries the static query
+`get_completion_signatures<S, Env>()`, then the nested
+`completion_signatures` type. If neither is available, it tries
+`get_completion_signatures<S>()` with the original cvref qualifiers.
+This allows a legacy sender with only that last query to satisfy
+`sender_in<S, Env>`. A query without an environment still tries
+`get_completion_signatures<S>()` before the nested type.
+`sender_to<S, Receiver>` checks the signatures for the receiver's environment.
 
 `then`, `upon_error`, and `upon_stopped` transform the selected completion kind
 into a value completion and add `std::exception_ptr` to possible errors.

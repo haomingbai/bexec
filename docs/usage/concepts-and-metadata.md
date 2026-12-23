@@ -92,9 +92,16 @@ signatures):
 using env_sigs = bexec::completion_signatures_of_t<MySender, MyEnv>;
 ```
 
-Senders may optionally provide a static member function template
-`get_completion_signatures<Sender, Env...>()` to declare environment-aware
-signatures. The fallback is the nested `completion_signatures` type alias.
+For an environment query, the first available declaration wins.
+
+1. `MySender::get_completion_signatures<MySender, MyEnv>()`
+2. `MySender::completion_signatures`
+3. `MySender::get_completion_signatures<MySender>()`
+
+The last form keeps older senders usable with `into_variant` and both
+`sync_wait` functions. Its signals must describe every environment where
+the fallback is used. If a scheduler or stop token changes the signals,
+provide the first form for that environment.
 
 Use the same sender type and reference qualifiers as the call to `connect`.
 For instance, query `completion_signatures_of_t<const S&, Env>` when reusing

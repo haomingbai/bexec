@@ -74,9 +74,10 @@ struct failed_schedule {
       -> decltype(bexec::schedule(std::declval<bexec::run_loop::scheduler>())) {
     throw std::runtime_error("schedule");
   }
-  friend bool operator==(failed_schedule, failed_schedule) = default;
+  bool operator==(const failed_schedule&) const = default;
 };
 }  // namespace
+
 TEST(integration, on_returns_storage_failure) {
   bexec::run_loop target, back;
   auto state = std::make_shared<shared_state>();
@@ -92,6 +93,7 @@ TEST(integration, on_returns_storage_failure) {
   ASSERT_TRUE(state->exception);
   EXPECT_THROW(std::rethrow_exception(state->exception), std::runtime_error);
 }
+
 TEST(integration, on_returns_schedule_failure) {
   bexec::run_loop back;
   auto state = std::make_shared<shared_state>();

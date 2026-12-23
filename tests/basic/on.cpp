@@ -127,7 +127,7 @@ TEST(basic, stored_completions_have_owned_signatures) {
 namespace {
 struct stopped_scheduler {
   auto schedule() const noexcept { return bexec::just_stopped(); }
-  friend bool operator==(stopped_scheduler, stopped_scheduler) = default;
+  bool operator==(const stopped_scheduler&) const = default;
 };
 
 struct bad_error_sender {

@@ -113,7 +113,7 @@ TEST(integration, sync_wait_owns_errors_borrowed_from_the_completed_sender) {
 namespace {
 struct inline_scheduler {
   auto schedule() const noexcept { return bexec::just(); }
-  friend bool operator==(inline_scheduler, inline_scheduler) = default;
+  bool operator==(const inline_scheduler&) const = default;
 };
 
 struct distinguish_payload {

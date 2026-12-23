@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include <bexec/into_variant.hpp>
 #include <bexec/just.hpp>
 #include <bexec/on.hpp>
 #include <bexec/repeat_until.hpp>
@@ -22,6 +23,33 @@
 #include "test_support.hpp"
 
 namespace bexec_tests {
+
+namespace {
+struct legacy_wait_sender {
+  template <class Self>
+  static consteval auto get_completion_signatures() {
+    return bexec::completion_signatures<bexec::set_value_t(int)>{};
+  }
+
+  template <class Receiver>
+  auto connect(Receiver receiver) const {
+    return bexec::connect(bexec::just(5), std::move(receiver));
+  }
+};
+}  // namespace
+
+TEST(integration, sync_wait_accepts_signatures_without_an_environment) {
+  using namespace bexec::this_thread;
+  auto plain = sync_wait(legacy_wait_sender{});
+  ASSERT_TRUE(plain);
+  EXPECT_EQ(*plain, std::make_tuple(5));
+
+  auto result = sync_wait_with_variant(legacy_wait_sender{});
+  ASSERT_TRUE(result);
+  EXPECT_EQ(std::get<0>(*result), *plain);
+  const auto wrapped = bexec::into_variant(legacy_wait_sender{});
+  EXPECT_EQ(sync_wait(wrapped), std::make_optional(std::make_tuple(*result)));
+}
 
 TEST(integration, sync_wait_drives_receiver_scheduler) {
   auto asynchronous =

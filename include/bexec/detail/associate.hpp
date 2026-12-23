@@ -42,6 +42,10 @@ namespace bexec::detail {
 template <class BaseToken>
 class scope_stop_token;
 
+template <class BaseToken>
+inline constexpr bool
+    is_builtin_stoppable_token_v<scope_stop_token<BaseToken>> = true;
+
 template <class BaseToken, class Callback>
 class scope_stop_callback {
   struct callback_ref {

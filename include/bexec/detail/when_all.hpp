@@ -51,14 +51,19 @@ template <class Env, class... Senders>
 using when_all_values_tuple_for_env_t =
     std::tuple<when_all_value_slot_t<Senders, Env>...>;
 
-// Minimal stop callback shared by when_all_state and the type-level
-// stop-callback noexcept analysis below.
+// The callback type is independent of the operation's error storage.
 struct when_all_stop_request {
   void* owner;
   void (*forward)(void*) noexcept;
 
   void operator()() const noexcept { forward(owner); }
 };
+
+template <class Token>
+inline constexpr bool when_all_registration_nothrow_v =
+    std::is_nothrow_constructible_v<
+        typename Token::template callback_type<when_all_stop_request>, Token,
+        when_all_stop_request>;
 
 // Noexcept extraction for when_all: child value/error storage plus the final
 // value deliver (tuple_cat move) must all be nothrow before exception_ptr is
@@ -99,14 +104,13 @@ struct when_all_nothrow_for_env_extraction {
       when_all_values_tuple_for_env_t<Env, Senders...>>;
   using stop_token_type = remove_cvref_t<decltype(bexec::get_stop_token(
       std::declval<const RawEnv&>()))>;
-  static constexpr bool stop_callback_nothrow =
-      std::same_as<stop_token_type, bexec::never_stop_token> ||
-      std::is_nothrow_constructible_v<
-          typename stop_token_type::template callback_type<
-              when_all_stop_request>,
-          stop_token_type, when_all_stop_request>;
+  // Built-in stoppable environments have always provided an exception
+  // channel for child connect(). Preserve it even when registration itself
+  // takes the noexcept path. Custom tokens keep their own registration rules.
   static constexpr bool value =
-      values_nothrow && errors_nothrow && move_nothrow && stop_callback_nothrow;
+      values_nothrow && errors_nothrow && move_nothrow &&
+      !is_builtin_stoppable_token_v<stop_token_type> &&
+      when_all_registration_nothrow_v<stop_token_type>;
 };
 
 template <class Env, class RawEnv, class... Senders>
@@ -210,9 +214,7 @@ struct when_all_state {
     auto token = bexec::get_stop_token(bexec::get_env(receiver));
     if constexpr (std::is_same_v<stop_token_type, bexec::never_stop_token>) {
       return true;
-    } else if constexpr (std::is_nothrow_constructible_v<on_stop_callback_type,
-                                                         stop_token_type,
-                                                         on_stop_request>) {
+    } else if constexpr (when_all_registration_nothrow_v<stop_token_type>) {
       on_stop.emplace(std::move(token), on_stop_request{this, &forward_stop});
       return true;
     } else {

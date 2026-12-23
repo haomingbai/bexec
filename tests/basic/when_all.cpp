@@ -171,6 +171,10 @@ struct noop_callback {
 };
 
 static_assert(sizeof(large_stop_token::callback_type<noop_callback>) > 256U);
+static_assert(
+    std::same_as<bexec::error_types_of_t<
+                     decltype(bexec::when_all(bexec::just())), large_stop_env>,
+                 bexec::type_list<>>);
 
 class non_movable_value_sender {
  public:

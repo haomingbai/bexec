@@ -287,5 +287,45 @@ static_assert(
         wa_e2, throwing_stop_env>::template count_of<bexec::set_error_t>() >= 1,
     "E2: throwing stop-callback env must keep set_error");
 
+TEST(basic, when_all_reports_registration_failure_before_starting_children) {
+  auto state = std::make_shared<shared_state>();
+  auto op =
+      bexec::connect(bexec::when_all(bexec::just()), failing_receiver{{state}});
+  bexec::start(op);
+  ASSERT_TRUE(state->exception);
+  EXPECT_THROW(std::rethrow_exception(state->exception), std::bad_alloc);
+}
+
+// F. A third-party sender can throw from connect without ever sending error.
+struct failed_connection {
+  using completion_signatures =
+      bexec::completion_signatures<bexec::set_value_t()>;
+  template <class Receiver>
+  auto connect(Receiver receiver)
+      -> decltype(bexec::connect(bexec::just(), std::move(receiver))) {
+    throw std::runtime_error("child connect");
+  }
+};
+
+TEST(basic, when_all_preserves_connect_errors_with_nothrow_registration) {
+  using group = decltype(bexec::when_all(failed_connection{}));
+  static_assert(
+      std::same_as<bexec::error_types_of_t<group, bexec::env_with_stop_token<>>,
+                   std::variant<std::exception_ptr>>);
+  static_assert(bexec::detail::when_all_registration_nothrow_v<
+                bexec::inplace_stop_token>);
+  struct receiver : any_receiver {
+    auto get_env() const noexcept {
+      return bexec::env_with_stop_token{bexec::inplace_stop_token{}};
+    }
+  };
+  receiver out;
+  auto op = bexec::connect(bexec::when_all(failed_connection{}), out);
+  bexec::start(op);
+  ASSERT_TRUE(out.state->exception);
+  EXPECT_THROW(std::rethrow_exception(out.state->exception),
+               std::runtime_error);
+}
+
 }  // namespace
 }  // namespace bexec_tests

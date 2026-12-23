@@ -207,6 +207,12 @@ struct stop_state {
 class inplace_stop_source;
 class inplace_stop_token;
 
+namespace detail {
+template <class Token>
+inline constexpr bool is_builtin_stoppable_token_v =
+    std::same_as<Token, inplace_stop_token>;
+}  // namespace detail
+
 /**
  * @brief Registration object for callbacks attached to inplace_stop_token.
  *

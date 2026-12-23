@@ -87,4 +87,28 @@ TEST(integration, future_registration_failure) {
   EXPECT_THROW(std::rethrow_exception(state->exception), std::bad_alloc);
 }
 
+TEST(integration, counting_scope_consumes_future_without_an_error_channel) {
+  struct receiver {
+    bool* completed;
+    void set_value() noexcept { *completed = true; }
+    void set_stopped() noexcept { ADD_FAILURE(); }
+  };
+
+  bexec::counting_scope scope;
+  auto token = scope.get_token();
+  // Both consumers add a second stop token to the future's environment.
+  bexec::spawn(bexec::spawn_future(bexec::just(), token), token);
+  bool completed = false;
+  {
+    auto future = bexec::spawn_future(bexec::just(), token);
+    auto work = bexec::associate(std::move(future), token);
+    static_assert(bexec::sender_to<decltype(work), receiver>);
+    auto op = bexec::connect(std::move(work), receiver{&completed});
+    bexec::start(op);
+  }
+  EXPECT_TRUE(completed);
+  scope.close();
+  EXPECT_TRUE(bexec::this_thread::sync_wait(scope.join()));
+}
+
 }  // namespace bexec_tests

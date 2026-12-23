@@ -224,4 +224,19 @@ TEST(basic, repeat_until_reports_throwing_child_connection) {
                std::runtime_error);
 }
 
+TEST(basic, repeat_until_nothrow_factory_can_report_child_connection_failure) {
+  auto work =
+      bexec::repeat_until([]() noexcept { return throwing_connect_sender{}; },
+                          []() noexcept { return true; });
+  static_assert(!decltype(work)::need_exception_ptr);
+  static_assert(std::same_as<bexec::error_types_of_t<decltype(work)>,
+                             std::variant<std::exception_ptr>>);
+  any_receiver out;
+  auto op = bexec::connect(std::move(work), out);
+  bexec::start(op);
+  ASSERT_TRUE(out.state->exception);
+  EXPECT_THROW(std::rethrow_exception(out.state->exception),
+               std::runtime_error);
+}
+
 }  // namespace bexec_tests

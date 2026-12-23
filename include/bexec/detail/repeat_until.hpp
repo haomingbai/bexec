@@ -59,6 +59,9 @@ struct repeat_until_traits {
   using errors = unique_type_list_t<concat_type_lists_t<
       sender_error_types_t<sender_type, Env...>,
       maybe_type_list_t<need_exception_ptr, std::exception_ptr>>>;
+  // The child can supply this channel even when the loop adds no errors.
+  static constexpr bool can_report_exception =
+      type_list_contains_v<std::exception_ptr, errors>;
   template <bool IncludeStopped>
   using signatures = completion_signatures_from_type_list_t<concat_type_lists_t<
       value_signatures, maybe_type_list_t<IncludeStopped, set_stopped_t()>,
@@ -281,7 +284,7 @@ class repeat_until_operation {
       try {
         current_.emplace_from(make_operation);
       } catch (...) {
-        if constexpr (traits::need_exception_ptr) {
+        if constexpr (traits::can_report_exception) {
           bexec::set_error(std::move(receiver_), std::current_exception());
           return false;
         } else {

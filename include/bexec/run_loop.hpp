@@ -87,11 +87,9 @@ class run_loop {
 
   /** @brief Requests that run() return after already queued work is drained.
    *
-   * Contract: every enqueue() must happen-before finish() is called;
-   * delivering work concurrently with finish() races the drain and is a
-   * contract violation. finish() participates in the in-flight producer
-   * count, so run() returns only after no thread remains inside
-   * enqueue()/finish().
+   * All enqueues must happen before the single finish() call. The consumer
+   * may observe finishing before this thread has notified it, so finish()
+   * remains counted as a producer through its last access to the loop.
    */
   void finish() noexcept {
     producers_.fetch_add(1, std::memory_order_acq_rel);
@@ -116,9 +114,9 @@ class run_loop {
   friend class detail::run_loop_schedule_sender;
 
   void enqueue(detail::run_loop_operation_base& operation) noexcept {
-    // In-flight producer checkpoint: run()'s exit path spins until this
-    // count reaches zero, so every access a producer makes to the loop
-    // stays inside the counted region.
+    // Count the whole call, including the notification after publication.
+    // The consumer may execute and destroy the operation as soon as the
+    // head CAS succeeds, so never touch the node after that point.
     producers_.fetch_add(1, std::memory_order_acq_rel);
     detail::run_loop_operation_base* head =
         head_.load(std::memory_order_acquire);
@@ -138,12 +136,10 @@ class run_loop {
     producers_.fetch_sub(1, std::memory_order_acq_rel);
   }
 
+  // Both publishers check waiting_ *after* their seq_cst CAS. If that check
+  // misses the consumer, its next predicate check must see the publication.
+  // Otherwise mutex_ closes the gap between a false predicate and sleep.
   void wake_one_waiter() noexcept {
-    // Queue/state publication is atomic. The mutex only serializes with
-    // wait() entering sleep after a false predicate check. When no waiter is
-    // parked (waiting_ == 0), notifying cannot wake anyone, so the lock and
-    // the syscall-free notify are skipped entirely; see pop_all_blocking()
-    // for why a waiter can never sleep unseen by waiting_.
     if (waiting_.load(std::memory_order_seq_cst) == 0) {
       return;
     }
@@ -165,11 +161,9 @@ class run_loop {
         return reverse(operations);
       }
       if (state_.load(std::memory_order_acquire) == run_loop_state::finishing) {
-        // finish() has been published. The caller contract guarantees every
-        // enqueue() happened-before finish(), so once the in-flight count
-        // drains to zero no new work can arrive and no producer is still
-        // touching the loop; drain the final batch, then close the stack
-        // and let run() return for safe destruction.
+        // Seeing finishing does not mean the notifier has left the loop.
+        // Wait for its last access, then collect any final published batch
+        // before closing the stack. The owner can destroy the loop on return.
         while (producers_.load(std::memory_order_acquire) != 0) {
         }
         if (detail::run_loop_operation_base* operations = try_pop_all()) {
@@ -180,18 +174,21 @@ class run_loop {
         }
       }
 
-      std::unique_lock lock(mutex_);
-      // In the SC order, a publisher that misses this registration must
-      // have published before our predicate. Otherwise it sees the waiter
-      // and takes mutex_ before notifying. Acquire loads alone allow both
-      // parties to miss the other publication.
-      waiting_.fetch_add(1, std::memory_order_seq_cst);
-      cv_.wait(lock, [this] {
-        return has_work() || state_.load(std::memory_order_seq_cst) ==
-                                 run_loop_state::finishing;
-      });
-      waiting_.fetch_sub(1, std::memory_order_release);
+      wait_for_work_or_finish();
     }
+  }
+
+  void wait_for_work_or_finish() noexcept {
+    std::unique_lock lock(mutex_);
+    // Register before checking both predicates. In the single seq_cst order
+    // a missed registration puts publication before this check. With only
+    // acquire loads, the consumer and publisher could both read old values.
+    waiting_.fetch_add(1, std::memory_order_seq_cst);
+    cv_.wait(lock, [this] {
+      return has_work() || state_.load(std::memory_order_seq_cst) ==
+                               run_loop_state::finishing;
+    });
+    waiting_.fetch_sub(1, std::memory_order_release);
   }
 
   detail::run_loop_operation_base* try_pop_all() noexcept {
@@ -269,16 +266,11 @@ class run_loop {
 
   std::mutex mutex_;
   std::condition_variable cv_;
-  // Number of waiters currently parked in (or about to enter) cv_.wait().
-  // Producers consult it to skip the mutex+notify pair when nobody can be
-  // woken; the waiter-side fetch_add happens inside the mutex before the
-  // predicate check, which closes the lost-wakeup window.
+  // The single consumer is registered from its predicate check through wakeup.
   std::atomic<int> waiting_{0};
   std::atomic<detail::run_loop_operation_base*> head_{nullptr};
   std::atomic<run_loop_state> state_{run_loop_state::starting};
-  // In-flight enqueue()/finish() count. Producers increment on entry and
-  // decrement on exit; run()'s exit path spins on zero so that the loop is
-  // never destroyed while a producer is still inside one of those calls.
+  // Lifetime guard for enqueue() and finish(), independent of waiter detection.
   std::atomic<int> producers_{0};
 };
 

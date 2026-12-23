@@ -216,12 +216,16 @@ class inplace_stop_token;
  */
 template <class Callback>
 class inplace_stop_callback {
+  // The initializer moves from the named parameter even for Callback = F&.
+  // Callback&& would collapse to F& and test the copy constructor instead.
+  using stored_callback = std::decay_t<Callback>;
+  static constexpr bool nothrow_store =
+      std::is_nothrow_constructible_v<stored_callback,
+                                      std::remove_reference_t<Callback>&&>;
+
  public:
-  inplace_stop_callback(
-      const inplace_stop_token& token,
-      Callback callback) noexcept(std::
-                                      is_nothrow_constructible_v<
-                                          std::decay_t<Callback>, Callback&&>);
+  inplace_stop_callback(const inplace_stop_token& token,
+                        Callback callback) noexcept(nothrow_store);
 
   inplace_stop_callback(const inplace_stop_callback&) = delete;
   inplace_stop_callback& operator=(const inplace_stop_callback&) = delete;
@@ -248,7 +252,7 @@ class inplace_stop_callback {
     self->invoke();
   }
 
-  std::decay_t<Callback> callback_;
+  stored_callback callback_;
   owned_record record_;
   detail::stop_state* state_{nullptr};
 };
@@ -293,10 +297,8 @@ class inplace_stop_source {
   inplace_stop_source(const inplace_stop_source&) = delete;
   inplace_stop_source& operator=(const inplace_stop_source&) = delete;
 
-  // Defensive drain: unlinks registrations that were never destroyed before
-  // the source died (excluded by the lifetime contract, kept as a safety
-  // net) and pre-marks each drained record completed so a later unregister
-  // cannot wait on a completion that will never happen.
+  // A defensive drain only detaches records. Registrations borrow state_
+  // and must still be destroyed before the source, even after a stop.
   ~inplace_stop_source() {
     std::uint8_t prev = state_.lock();
     while (state_.head != nullptr) {
@@ -380,10 +382,7 @@ class inplace_stop_source {
 
 template <class Callback>
 inplace_stop_callback<Callback>::inplace_stop_callback(
-    const inplace_stop_token& token,
-    Callback callback) noexcept(std::
-                                    is_nothrow_constructible_v<
-                                        std::decay_t<Callback>, Callback&&>)
+    const inplace_stop_token& token, Callback callback) noexcept(nothrow_store)
     : callback_(std::move(callback)) {
   record_.owner = this;
   record_.invoke = &inplace_stop_callback::invoke_record;
@@ -398,10 +397,9 @@ inplace_stop_callback<Callback>::inplace_stop_callback(
     return;
   }
 
-  // Stop already requested: fire inline, never enters the list. The
-  // destructor becomes a no-op (state_ stays nullptr).
-  // Registration may have seen the sticky bit with a relaxed read.
-  // Acquire the winning request before running user code.
+  // The relaxed check saw a sticky stop bit. This acquire cannot see an
+  // earlier value and makes the requester's prior writes visible inline.
+  // The record was never linked, so state_ stays null.
   (void)token.stop_requested();
   record_.invoke(&record_);
 }

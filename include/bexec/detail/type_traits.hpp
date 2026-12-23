@@ -608,13 +608,13 @@ template <class List>
 using value_variant_from_tuple_list_t =
     typename value_variant_from_tuple_list<List>::type;
 
-template <class Sender>
-using into_variant_value_variant_t =
-    value_variant_from_tuple_list_t<sender_unique_value_tuple_list_t<Sender>>;
+template <class Sender, class... Env>
+using into_variant_value_variant_t = value_variant_from_tuple_list_t<
+    sender_unique_value_tuple_list_t<Sender, Env...>>;
 
-template <class Sender>
+template <class Sender, class... Env>
 using into_variant_value_signature_list_t =
-    type_list<set_value_t(into_variant_value_variant_t<Sender>)>;
+    type_list<set_value_t(into_variant_value_variant_t<Sender, Env...>)>;
 
 template <class Variant, class TupleList>
 struct variant_all_tuples_nothrow;
@@ -624,30 +624,32 @@ struct variant_all_tuples_nothrow<Variant, type_list<Tuples...>>
     : std::bool_constant<(std::is_nothrow_constructible_v<Variant, Tuples> &&
                           ...)> {};
 
-template <class Sender>
+template <class Sender, class... Env>
 struct into_variant_completion_signatures {
-  using value_variant = into_variant_value_variant_t<Sender>;
-  using values = into_variant_value_signature_list_t<Sender>;
+  using value_variant = into_variant_value_variant_t<Sender, Env...>;
+  using values = into_variant_value_signature_list_t<Sender, Env...>;
   // The runtime fast path stores the tuple, then wraps it into the variant via
   // std::variant's converting constructor. Mirror both conditions.
   static constexpr bool values_nothrow =
-      all_values_nothrow_store_v<sender_completion_signatures_t<Sender>> &&
+      all_values_nothrow_store_v<
+          sender_completion_signatures_t<Sender, Env...>> &&
       variant_all_tuples_nothrow<
-          value_variant, sender_unique_value_tuple_list_t<Sender>>::value;
+          value_variant,
+          sender_unique_value_tuple_list_t<Sender, Env...>>::value;
   using errors = set_error_signatures_from_type_list_t<
       unique_type_list_t<concat_type_lists_t<
-          sender_error_types_t<Sender>,
+          sender_error_types_t<Sender, Env...>,
           maybe_type_list_t<!values_nothrow, std::exception_ptr>>>>;
-  using stopped = std::conditional_t<sender_sends_stopped_v<Sender>,
+  using stopped = std::conditional_t<sender_sends_stopped_v<Sender, Env...>,
                                      type_list<set_stopped_t()>, type_list<>>;
   using signatures =
       unique_type_list_t<concat_type_lists_t<values, errors, stopped>>;
   using type = completion_signatures_from_type_list_t<signatures>;
 };
 
-template <class Sender>
+template <class Sender, class... Env>
 using into_variant_completion_signatures_t =
-    typename into_variant_completion_signatures<Sender>::type;
+    typename into_variant_completion_signatures<Sender, Env...>::type;
 
 struct empty_callback {
   void operator()() const noexcept {}

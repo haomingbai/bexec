@@ -81,10 +81,22 @@ class into_variant_receiver {
 
 template <class Sender>
 class into_variant_sender {
+  // Use the upstream's actual value alternatives for both connect overloads.
+  // A stale variant can silently convert a new alternative to an existing one.
+  template <class Receiver>
+  using wrapped_receiver = detail::into_variant_receiver<
+      Receiver, detail::into_variant_value_variant_t<
+                    Sender, detail::receiver_env_t<Receiver>>>;
+
  public:
   using completion_signatures =
       detail::into_variant_completion_signatures_t<Sender>;
   using value_variant = detail::into_variant_value_variant_t<Sender>;
+
+  template <class Self, class Env>
+  [[nodiscard]] static consteval auto get_completion_signatures() {
+    return detail::into_variant_completion_signatures_t<Sender, Env>{};
+  }
 
   template <class SenderArg>
     requires std::constructible_from<Sender, SenderArg>
@@ -95,11 +107,9 @@ class into_variant_sender {
   auto connect(Receiver receiver) && noexcept(
       std::is_nothrow_move_constructible_v<Sender> &&
       std::is_nothrow_move_constructible_v<Receiver> &&
-      noexcept(bexec::connect(
-          std::declval<Sender>(),
-          std::declval<
-              detail::into_variant_receiver<Receiver, value_variant>>()))) {
-    using wrapped_type = detail::into_variant_receiver<Receiver, value_variant>;
+      noexcept(bexec::connect(std::declval<Sender>(),
+                              std::declval<wrapped_receiver<Receiver>>()))) {
+    using wrapped_type = wrapped_receiver<Receiver>;
     using operation_type = decltype(bexec::connect(
         std::declval<Sender>(), std::declval<wrapped_type>()));
 
@@ -116,11 +126,9 @@ class into_variant_sender {
   auto connect(Receiver receiver) const& noexcept(
       std::is_nothrow_copy_constructible_v<Sender> &&
       std::is_nothrow_move_constructible_v<Receiver> &&
-      noexcept(bexec::connect(
-          std::declval<const Sender&>(),
-          std::declval<
-              detail::into_variant_receiver<Receiver, value_variant>>()))) {
-    using wrapped_type = detail::into_variant_receiver<Receiver, value_variant>;
+      noexcept(bexec::connect(std::declval<const Sender&>(),
+                              std::declval<wrapped_receiver<Receiver>>()))) {
+    using wrapped_type = wrapped_receiver<Receiver>;
     using operation_type = decltype(bexec::connect(
         std::declval<const Sender&>(), std::declval<wrapped_type>()));
 

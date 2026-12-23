@@ -91,4 +91,22 @@ TEST(basic, into_variant_throwing_value) {
   EXPECT_TRUE(static_cast<bool>(state->exception));
 }
 
+TEST(basic, into_variant_const_connect_uses_receiver_environment) {
+  const auto work = bexec::into_variant(env_value_sender{});
+  using expected = std::variant<std::tuple<double>>;
+  static_assert(
+      std::same_as<bexec::value_types_of_t<decltype(work), failing_env>,
+                   std::variant<std::tuple<expected>>>);
+  struct receiver : failing_receiver {
+    void set_value(expected value) noexcept {
+      EXPECT_EQ(std::get<0>(std::get<0>(value)), 2.5);
+      state->signal = signal_kind::value;
+    }
+  };
+  receiver out;
+  auto op = bexec::connect(work, out);
+  bexec::start(op);
+  EXPECT_EQ(out.state->signal, signal_kind::value);
+}
+
 }  // namespace bexec_tests

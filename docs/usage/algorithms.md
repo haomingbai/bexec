@@ -81,13 +81,17 @@ auto result = bexec::this_thread::sync_wait(
 
 ### Error and Stopped Handling
 
-On the first error or stopped signal, `when_all` requests stop through its
-internal stop source and waits for all started children to finish before
-completing the receiver. Errors are delivered as their original error type;
-`std::exception_ptr` is also listed to cover internal connect/start failures.
+The first child to report an error or stopped decides the result. It requests
+stop through the group's internal stop source. The group waits for all
+children and any in-progress forwarding of an external stop before delivery.
+The winning error keeps its original type.
 
-If the receiver environment has a stoppable token, requesting that token also
-requests stop for all child senders through the `when_all` environment.
+If registering the downstream stop callback throws, no children start and the
+receiver gets `set_error(std::exception_ptr)`. With `inplace_stop_token` or a
+scope's combined token, the group retains that error channel for child
+`connect` failures even when callback registration is nonthrowing. In
+particular, this lets `sync_wait` run nested groups and third-party senders
+whose `connect` can throw.
 
 Children may [query the same receiver concurrently](environments.md#concurrent-queries).
 
@@ -108,8 +112,8 @@ auto s = bexec::when_all_with_variant(maybe_int_or_string(), bexec::just(3));
 
 `when_all()` and `when_all_with_variant()` with zero senders are ill-formed.
 
-When a child sender's extracted error set omits `std::exception_ptr`,
-`when_all` requires that child's `connect` to be `noexcept` (see
+When the group's error set in the receiver environment omits
+`std::exception_ptr`, each child's `connect` must be `noexcept` (see
 [concepts-and-metadata.md](concepts-and-metadata.md) for the compile-time
 noexcept extraction rules). A child that violates this is rejected by a
 `static_assert` at connect time; either declare the child's `connect`

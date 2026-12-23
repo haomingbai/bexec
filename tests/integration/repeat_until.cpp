@@ -8,10 +8,14 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include <bexec/counting_scope.hpp>
+#include <bexec/just.hpp>
 #include <bexec/repeat_until.hpp>
 #include <bexec/run_loop.hpp>
+#include <bexec/sync_wait.hpp>
 #include <bexec/then.hpp>
 #include <memory>
+#include <variant>
 
 #include "test_support.hpp"
 
@@ -36,6 +40,28 @@ TEST(integration, repeat_until_scheduled_retry_pipeline) {
   EXPECT_EQ(state->signal, signal_kind::value);
   EXPECT_EQ(state->int_value, 4);
   EXPECT_EQ(attempts, 4);
+}
+
+TEST(integration, repeat_until_forwards_future_registration_failure) {
+  bexec::simple_counting_scope scope;
+  auto future = bexec::spawn_future(bexec::just(1), scope.get_token());
+  auto work = bexec::repeat_until([&]() noexcept { return std::move(future); },
+                                  []() noexcept {
+                                    ADD_FAILURE()
+                                        << "predicate ran after error";
+                                    return true;
+                                  });
+  static_assert(
+      std::same_as<bexec::error_types_of_t<decltype(work), failing_env>,
+                   std::variant<std::exception_ptr>>);
+
+  auto state = std::make_shared<shared_state>();
+  auto op = bexec::connect(std::move(work), failing_receiver{{state}});
+  bexec::start(op);
+  scope.close();
+  EXPECT_TRUE(bexec::this_thread::sync_wait(scope.join()));
+  ASSERT_TRUE(state->exception);
+  EXPECT_THROW(std::rethrow_exception(state->exception), std::bad_alloc);
 }
 
 }  // namespace bexec_tests

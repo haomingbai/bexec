@@ -283,22 +283,25 @@ using single_type = typename detail::single_type<Ts...>::type;
  * The standard spelling is environment-aware:
  * get_completion_signatures<Sndr, Env>().
  *
- * bexec keeps the old nested completion_signatures fallback so existing
- * senders remain source-compatible, and also accepts a standard-style static
- * template member get_completion_signatures<Sndr, Env...>() for senders whose
- * completion set depends on the receiver environment.
+ * Try the static query with the requested arguments, then the nested
+ * completion_signatures alias. If neither is available for an environment,
+ * accept a static query that takes only the sender type.
  */
 template <class Sender, class... Env>
   requires(sizeof...(Env) <= 1 &&
            (detail::has_member_get_completion_signatures<Sender, Env...> ||
-            detail::has_nested_completion_signatures<Sender>))
+            detail::has_nested_completion_signatures<Sender> ||
+            detail::has_member_get_completion_signatures<Sender>))
 [[nodiscard]] consteval auto get_completion_signatures() {
   using sender_type = std::remove_cvref_t<Sender>;
   if constexpr (detail::has_member_get_completion_signatures<Sender, Env...>) {
     return sender_type::template get_completion_signatures<Sender, Env...>();
-  } else {
-    static_assert(detail::has_nested_completion_signatures<Sender>);
+  } else if constexpr (detail::has_nested_completion_signatures<Sender>) {
     return typename sender_type::completion_signatures{};
+  } else {
+    // Older senders may expose only a Self query. Keep the same cvref
+    // qualifiers and use it only after both environment lookup paths fail.
+    return sender_type::template get_completion_signatures<Sender>();
   }
 }
 

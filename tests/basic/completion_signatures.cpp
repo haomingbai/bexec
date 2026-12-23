@@ -200,6 +200,44 @@ TEST(basic, completion_signature_contracts) {
 }
 
 namespace {
+struct self_only_metadata {
+  template <class Self>
+  static consteval auto get_completion_signatures() {
+    if constexpr (std::is_lvalue_reference_v<Self>)
+      return bexec::completion_signatures<bexec::set_stopped_t()>{};
+    else
+      return bexec::completion_signatures<bexec::set_value_t(int)>{};
+  }
+};
+
+struct layered_metadata : self_only_metadata {
+  using self_only_metadata::get_completion_signatures;
+  using completion_signatures =
+      bexec::completion_signatures<bexec::set_error_t(int)>;
+
+  template <class Self, class Env>
+    requires std::same_as<Env, flag_env>
+  static consteval auto get_completion_signatures() {
+    return bexec::completion_signatures<bexec::set_value_t(double)>{};
+  }
+};
+
+TEST(basic, completion_queries_preserve_environment_and_alias_priority) {
+  static_assert(bexec::sender_in<self_only_metadata, flag_env>);
+  static_assert(bexec::sends_stopped<const self_only_metadata&, flag_env>);
+  static_assert(
+      std::same_as<bexec::completion_signatures_of_t<layered_metadata>,
+                   bexec::completion_signatures<bexec::set_value_t(int)>>);
+  static_assert(
+      std::same_as<
+          bexec::completion_signatures_of_t<layered_metadata, bexec::empty_env>,
+          layered_metadata::completion_signatures>);
+  static_assert(std::same_as<
+                bexec::completion_signatures_of_t<layered_metadata, flag_env>,
+                bexec::completion_signatures<bexec::set_value_t(double)>>);
+  static_assert(!bexec::sender_in<int, flag_env>);
+}
+
 struct qualified_metadata {
   using completion_signatures =
       bexec::completion_signatures<bexec::set_value_t(int)>;

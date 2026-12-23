@@ -13,6 +13,7 @@
 #include <bexec/repeat_until.hpp>
 #include <bexec/run_loop.hpp>
 #include <memory>
+#include <stdexcept>
 #include <tuple>
 #include <variant>
 
@@ -121,6 +122,66 @@ TEST(basic, stored_completions_have_owned_signatures) {
       []() noexcept { return sender{}; }, []() noexcept { return true; }));
   static_assert(
       std::same_as<bexec::error_types_of_t<repeated, env>, std::variant<int>>);
+}
+
+namespace {
+struct stopped_scheduler {
+  auto schedule() const noexcept { return bexec::just_stopped(); }
+  friend bool operator==(stopped_scheduler, stopped_scheduler) = default;
+};
+
+struct bad_error_sender {
+  using completion_signatures =
+      bexec::completion_signatures<bexec::set_error_t(throwing_value)>;
+
+  template <class Receiver>
+  struct operation {
+    Receiver out;
+    void start() noexcept {
+      bexec::set_error(std::move(out), throwing_value{});
+    }
+  };
+  template <class Receiver>
+  auto connect(Receiver out) const noexcept {
+    return operation<Receiver>{std::move(out)};
+  }
+};
+}  // namespace
+
+TEST(basic, on_stages_an_error_storage_exception_for_return) {
+  struct receiver : any_receiver {
+    bexec::run_loop::scheduler back;
+    auto get_env() const noexcept { return bexec::env_with_scheduler{back}; }
+  };
+  bexec::run_loop target, back;
+  auto state = std::make_shared<shared_state>();
+  auto work = bexec::on(target.get_scheduler(), bad_error_sender{});
+  auto op =
+      bexec::connect(std::move(work), receiver{{state}, back.get_scheduler()});
+  bexec::start(op);
+  target.finish();
+  target.run();
+  EXPECT_EQ(state->signal, signal_kind::none);
+  back.finish();
+  back.run();
+  ASSERT_TRUE(state->exception);
+  EXPECT_THROW(std::rethrow_exception(state->exception), std::runtime_error);
+}
+
+TEST(basic, on_return_stop_replaces_an_already_stored_error) {
+  struct receiver : any_receiver {
+    auto get_env() const noexcept {
+      return bexec::env_with_scheduler{stopped_scheduler{}};
+    }
+  };
+  bexec::run_loop target;
+  auto work = bexec::on(target.get_scheduler(), bexec::just_error(1));
+  receiver out;
+  auto op = bexec::connect(std::move(work), out);
+  bexec::start(op);
+  target.finish();
+  target.run();
+  EXPECT_EQ(out.state->signal, signal_kind::stopped);
 }
 
 }  // namespace bexec_tests

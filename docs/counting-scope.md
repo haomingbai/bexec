@@ -598,11 +598,21 @@ outcome (`child` or `stopped`) takes the receiver under the mutex. It removes
 the callback and delivers outside the lock. An empty claim never accesses the
 state again on behalf of the consumer.
 
-**Who releases the state?** The producer exits after the child finishes and
-any delivery it claimed returns. The consumer exits after delivery, or after
-abandonment finishes requesting stop. A cancelled future may report stopped
-while the child is still running. Both sides must exit, in either order,
-before the second arrival at the atomic flag can reclaim the state.
+**Who releases the state?** The producer records its exit under the same
+mutex that publishes the child's result. A thread that took the receiver
+now holds the consumer's claim through callback removal and the entire
+terminal call. This also applies when the producer itself delivers.
+
+| Consumer path | How the last side is identified |
+|---|---|
+| Delivers or discards a committed child result | Observing `child` also establishes that the producer has exited. The consumer can reclaim the state directly. |
+| Delivers cancellation | The child may still be running. After delivery, the consumer checks the exit flag under the mutex. |
+| Abandons a pending child | The consumer keeps the state alive through the stop request, then checks the exit flag under the mutex. |
+
+If the consumer exits first, the child finds the flag set when it completes.
+There is no receiver left to claim. In either order, destruction runs after
+unlocking, once any internal stop request and downstream terminal call
+have returned.
 
 State destruction deliberately moves the association out before destroying and
 deallocating the state, so the association is released only after allocator

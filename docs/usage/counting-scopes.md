@@ -149,14 +149,14 @@ if (result) {
   input sender and the returned sender completes with `set_stopped()`. The
   child operation was nevertheless connected before association was attempted,
   as required by the C++26 execution wording.
-- Destroying the returned future sender before the child completes **abandons the
-  future and requests stop** for the child; however, the scope association is
-  still released only when the child eventually completes.
-- Abandoning the future does not complete the future receiver with stopped. It
-  only requests stop for the child.
+- Destroying a pending future **abandons the future and requests stop**.
+  The association remains live until the stop request has returned and the
+  child has finished, in either order. Discarding a ready future releases
+  its stored result immediately.
 - A receiver stop request wins if the child has not committed its result.
   The future commits `set_stopped()` before forwarding stop, even if the child
   recovers synchronously. An already committed result wins over cancellation.
+  After a stopped delivery, `join()` can still be waiting for the child.
 - If callback registration throws, the future abandons the child and reports
   the exception. Environments with potentially throwing registration add
   `set_error_t(std::exception_ptr)` to the completion signatures.

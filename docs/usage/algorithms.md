@@ -185,3 +185,7 @@ The child sees the downstream environment. Its error and stopped completions
 skip the predicate and propagate to the receiver. This includes errors that
 depend on the environment, such as a future failing to register a stop callback.
 The loop also checks cancellation before each iteration.
+
+If the child's `connect` throws, the loop can report that exception through
+any declared `std::exception_ptr` channel, including one supplied by the child.
+Without that channel, the connection must succeed without throwing.

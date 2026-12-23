@@ -52,10 +52,7 @@ Goal: no mutex anywhere on the stop-token path. The hot read
 blocking operations, but they block on a spinlock fused into the same atomic
 word as the stop flag — never on a futex.
 
-## Public API (unchanged)
-
-Class names, signatures, and contracts do not change; only the internal
-representation and algorithms do.
+## Public API
 
 - `never_stop_token` — untouched.
 - `inplace_stop_source` — default constructor, non-copyable, destructor,
@@ -65,7 +62,9 @@ representation and algorithms do.
   `stop_requested() const noexcept`.
 - `inplace_stop_callback<Callback>` — constructor
   `(const inplace_stop_token&, Callback)`, non-copyable, non-movable,
-  destructor unregisters.
+  destructor unregisters. The constructor's `noexcept` condition covers the
+  move from its named argument into decayed storage. An explicit reference
+  template argument still creates an owned callback.
 - The `stop_token` / `stop_source` concepts — untouched.
 
 `request_stop()` return contract: **returns `true` if and only if this call
@@ -207,7 +206,7 @@ Invariants that make the protocol sound:
 
 - I1. A record is in the list if and only if `prev_ptr != nullptr`. Once popped
   or drained it is never re-linked.
-- I2. After `request_stop()` returns, every popped record that is still alive
+- I2. After the winning `request_stop()` returns, every surviving popped record
   has `removed_during_callback == nullptr` and `completed == true`.
 - I3. The `removed_during_callback` *pointer field* is written and read only by
   the notifying thread; the *pointee bool* is written only by a reentrant
@@ -294,7 +293,7 @@ if (s->try_add_callback(&record_)) {
   return;
 }
 // Stop already requested: fire inline, never enters the list.
-state_ = nullptr;                      // destructor becomes a no-op
+(void)token.stop_requested();          // acquire the winning request
 record_.invoke(&record_);
 ```
 
@@ -370,7 +369,7 @@ void remove_callback(stop_callback_record* r) noexcept {
     unlock(prev);
     return;
   }
-  // Popped (or drained by ~inplace_stop_source): out of the list.
+  // The requester has already popped this registration.
   std::thread::id notifier = requester_thread;   // plain read under lock
   unlock(prev);
 
@@ -410,35 +409,17 @@ void remove_callback(stop_callback_record* r) noexcept {
     }
     r->prev_ptr = nullptr;             // mark removed
     r->next     = nullptr;
-    // Unblock any future unregister: a drained record can never be
-    // executed, so a spinner would otherwise wait forever.
+    // Mark this detached record complete without invoking it.
     r->completed.store(true, std::memory_order_release);
   }
   state_.unlock(prev);
 }
 ```
 
-The drain does **not** invoke callbacks (same as the old design and stdexec).
-It preserves bexec's defensive behavior for registrations that were never
-destroyed before the source died. Safety invariants:
-
-- Any record still linked at destruction time was registered before any stop
-  request — a post-request registration fires inline and never enters the
-  list — hence `requester_thread` is still the default-constructed
-  `std::thread::id`, which compares unequal to every live thread id. A later
-  `remove_callback` on a drained record therefore takes the spinner branch and
-  exits immediately on the pre-set `completed`.
-- Unregistration concurrent with the drain serializes on the spinlock: whoever
-  unlinks first wins; the loser observes `prev_ptr == nullptr` and the
-  pre-set `completed` and returns immediately.
-- Registration concurrent with `~inplace_stop_source` is excluded by the
-  documented lifetime contract (the source must outlive the registration);
-  it would push into a dying list, exactly as with the old mutex design.
-- Unlike the old mutex-based destructor, the drain does **not** make a
-  concurrent in-flight `request_stop()` on another thread safe: the notifying
-  thread re-locks between callbacks and could touch the state word after the
-  destructor returned. The old mutex happened to tolerate this; the public
-  contract never promised it. See deviation D2.
+The source owns the lock and the list. Under the lifetime contract, the list
+is empty by destruction time. The defensive drain detaches any remaining
+records without invoking them. It cannot extend the lifetime of the state
+borrowed by tokens and registrations.
 
 ## Interleaving scenarios
 
@@ -467,7 +448,7 @@ Reversed winner:
 | 1    |                                                          | CAS 0→3 (acq_rel) claim wins   | 3     |
 | 2    | load/CAS attempt observes the requested bit              |                                | 3     |
 | 3    | `try_lock_unless_stop_requested` returns false           | pops and invokes existing list | 3↔1   |
-| 4    | `state_ = nullptr`; R fired inline on thread A           |                                | 1     |
+| 4    | A acquires the request and fires R inline               |                                | 1 or 3 |
 
 Why the shared lock bit closes the Treiber-stack hole: with a naive design
 (atomic flag + lock-free Treiber push via CAS on head), B could set the flag,
@@ -484,11 +465,13 @@ third interleaving.
 
 `state ∈ {1, 3}`. Thread A registers R.
 
-1. A: `try_lock_unless_stop_requested(false)` sees the requested bit (state 1
-   directly, or after spinning while 3) → returns false, no CAS performed.
-2. A: `state_ = nullptr` — the record never enters a list; the destructor will
-   be a no-op.
-3. A: invokes R inline, on the registering thread.
+1. Registration sees the requested bit and returns immediately in either
+   state, even if the requester still holds the lock.
+2. The registering thread reads the token with acquire ordering. The earlier
+   relaxed observation and the sticky bit guarantee this read still sees
+   the request. Writes preceding the winning request are now visible.
+3. The callback runs inline. Its record was never linked and `state_` remains
+   null, so its destructor has nothing to unregister.
 
 No list mutation happens. Nested cases inside the inline call are allowed and
 recurse by the same rules: R may register further callbacks on the same source
@@ -552,37 +535,21 @@ Thread U destroys the callback:
 Thread T1 and thread T2 call `request_stop()` concurrently with `state == 0`.
 
 - Exactly one of them wins the claim CAS `0 → 3` and returns **true**.
-- The loser's `try_lock_unless_stop_requested(true)` observes the requested
-  bit — immediately if it loads 3, or after spinning while 3 and then seeing
-  1 or 3 during T1's execution window — and returns false without ever taking
-  the lock. `request_stop()` returns **false**.
+- The other caller sees the requested bit in state 1 or 3, returns **false**
+  and never takes the lock. Only state 2 requires a retry.
 - The loser does not wait for T1's callbacks and does not touch the list.
 
 Contract (deviation D1): the call that performs the claim returns true; every
 other call returns false, matching current bexec behavior and
 `[stopsource.inplace]`.
 
-### Scenario 7 — ~inplace_stop_source drain vs in-flight operations
+### Scenario 7 — source lifetime during notification
 
-Thread B destroys the source while thread A performs stop-token operations.
-
-- **A registers (completed before B's lock):** the record is in the list; B's
-  drain unlinks it and pre-sets `completed = true`. A's later
-  `remove_callback` takes the popped path with the default
-  `requester_thread`, spins once, observes `true`, returns. Safe.
-- **A unregisters while B drains:** serialized by the spinlock. If A's
-  `lock()` wins first, it unlinks normally and the drain finds one record
-  less. If B wins, A observes `prev_ptr == nullptr` and the pre-set
-  `completed` and returns immediately. Safe both ways.
-- **A registers while B drains:** excluded by the lifetime contract
-  (registration concurrent with source destruction is misuse). If it happened,
-  A could push after the drain finished — the same exposure the old mutex
-  design had.
-- **A runs request_stop while B drains:** the drain no longer makes this safe
-  (see D2). A is in its open-lock execution window while B drains the rest;
-  after B returns, A's re-lock touches the state word of a source whose
-  destructor has run. The old mutex design happened to serialize this; the
-  public contract does not require it. Same behavior as stdexec.
+Keep the source alive until every request, registration and unregistration
+has finished. A callback destructor accesses the source lock even if its
+record has already been popped. The requesting thread also reacquires that
+lock after each invocation. Destroying the source during either operation
+would leave a dangling state pointer. See deviation D2.
 
 ### Scenario 8 — the open-lock execution window (state == 1)
 
@@ -713,14 +680,10 @@ Mechanism map into the reference file:
   implements the standard convention and its existing behavior: the call that
   performs the claim returns `true`, all others return `false`. An implementer
   following the reference file's control flow must invert those two returns.
-- **D2 — defensive source-destructor drain instead of assert.** stdexec only
-  asserts unlocked-and-empty (`:247-251`). bexec keeps its drain, now under
-  the spinlock, and pre-marks each drained record with
-  `completed = true` so a later unregister cannot deadlock on a completion
-  that will never happen. Cost: one release store per drained record. The
-  `request_stop()`-concurrent-with-destructor case is *not* covered (was
-  tolerated by the old mutex; not promised by the contract; not covered by
-  stdexec either).
+- **D2 — defensive source-destructor drain.** stdexec asserts that the
+  source is unlocked and empty (`:247-251`). bexec detaches linked records
+  under the spinlock. Both require the source to outlive all users, including
+  callback destructors and requests still on the stack.
 - **D3 — `removed_during_callback` set under the lock.** stdexec writes the
   pointer after opening the lock (`:271-272`); bexec writes it before the
   `state.store(1)`. Invariant I3 (notifying-thread-only access) makes both

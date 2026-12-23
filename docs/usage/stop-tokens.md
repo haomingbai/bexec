@@ -44,8 +44,9 @@ This means:
 
 ## Callback Behavior
 
-Callbacks are expected not to throw. If a callback throws, the implementation
-terminates.
+Constructing the stored callback can throw before the registration is linked.
+The caller can catch that exception. Once invoked, the callback must return
+without throwing. An exception escaping its body calls `std::terminate()`.
 
 ## `never_stop_token`
 

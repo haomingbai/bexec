@@ -22,7 +22,9 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
+#include <variant>
 
 #include "test_support.hpp"
 
@@ -186,6 +188,40 @@ TEST(basic, repeat_until_factory_throws) {
 
   EXPECT_EQ(state->signal, signal_kind::error);
   EXPECT_TRUE(static_cast<bool>(state->exception));
+}
+
+TEST(basic, repeat_until_stores_values_from_the_child_environment) {
+  const auto work =
+      bexec::repeat_until([]() noexcept { return env_value_sender{}; },
+                          []() noexcept { return true; });
+  static_assert(
+      std::same_as<bexec::value_types_of_t<decltype(work), failing_env>,
+                   std::variant<std::tuple<double>>>);
+  static_assert(
+      std::same_as<bexec::error_types_of_t<decltype(work), failing_env>,
+                   bexec::type_list<>>);
+  struct receiver : failing_receiver {
+    void set_value(double value) noexcept {
+      EXPECT_EQ(value, 2.5);
+      state->signal = signal_kind::value;
+    }
+    void set_value(int) = delete;
+  };
+  receiver out;
+  auto op = bexec::connect(work, out);
+  bexec::start(op);
+  EXPECT_EQ(out.state->signal, signal_kind::value);
+}
+
+TEST(basic, repeat_until_reports_throwing_child_connection) {
+  auto work = bexec::repeat_until([] { return throwing_connect_sender{}; },
+                                  []() noexcept { return true; });
+  any_receiver out;
+  auto op = bexec::connect(std::move(work), out);
+  bexec::start(op);
+  ASSERT_TRUE(out.state->exception);
+  EXPECT_THROW(std::rethrow_exception(out.state->exception),
+               std::runtime_error);
 }
 
 }  // namespace bexec_tests

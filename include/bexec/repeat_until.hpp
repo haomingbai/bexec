@@ -37,32 +37,23 @@ namespace bexec {
  */
 template <class Factory, class Predicate>
 class repeat_until_sender {
+  using defaults = detail::repeat_until_traits<Factory, Predicate>;
+
  public:
-  using sender_type = std::invoke_result_t<Factory&>;
-  using value_signatures = detail::set_value_signatures_from_tuple_list_t<
-      detail::sender_unique_value_tuple_list_t<sender_type>>;
+  using sender_type = typename defaults::sender_type;
+  using value_signatures = typename defaults::value_signatures;
+  using completion_signatures = typename defaults::completion_signatures;
+  static constexpr bool errors_nothrow = defaults::errors_nothrow;
+  static constexpr bool values_nothrow = defaults::values_nothrow;
+  static constexpr bool predicate_nothrow = defaults::predicate_nothrow;
+  static constexpr bool factory_nothrow = defaults::factory_nothrow;
+  static constexpr bool need_exception_ptr = defaults::need_exception_ptr;
 
-  // Noexcept extraction: when child value/error storage, the predicate, and
-  // the factory are all nothrow, the loop cannot report
-  // set_error(std::exception_ptr) and the signature is omitted.
-  static constexpr bool errors_nothrow = detail::all_errors_nothrow_store_v<
-      detail::sender_completion_signatures_t<sender_type>>;
-  static constexpr bool values_nothrow = detail::all_values_nothrow_store_v<
-      detail::sender_completion_signatures_t<sender_type>>;
-  static constexpr bool predicate_nothrow =
-      std::is_nothrow_invocable_v<Predicate&>;
-  static constexpr bool factory_nothrow = std::is_nothrow_invocable_v<Factory&>;
-  static constexpr bool need_exception_ptr = !(
-      errors_nothrow && values_nothrow && predicate_nothrow && factory_nothrow);
-
-  using completion_signatures = detail::completion_signatures_from_type_list_t<
-      detail::unique_type_list_t<detail::concat_type_lists_t<
-          value_signatures, type_list<set_stopped_t()>,
-          detail::set_error_signatures_from_type_list_t<
-              detail::unique_type_list_t<detail::concat_type_lists_t<
-                  detail::sender_error_types_t<sender_type>,
-                  detail::maybe_type_list_t<need_exception_ptr,
-                                            std::exception_ptr>>>>>>>;
+  template <class Self, class Env>
+  [[nodiscard]] static consteval auto get_completion_signatures() {
+    return typename detail::repeat_until_traits<Factory, Predicate,
+                                                Env>::completion_signatures{};
+  }
 
   repeat_until_sender(Factory factory, Predicate predicate)
       : factory_(std::move(factory)), predicate_(std::move(predicate)) {}

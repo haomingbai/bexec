@@ -17,6 +17,7 @@
 #include <bexec/receiver.hpp>
 #include <bexec/run_loop.hpp>
 #include <bexec/sender.hpp>
+#include <bexec/sync_wait.hpp>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -981,6 +982,58 @@ TEST(basic, counting_scope_uses_combined_token_for_registration_errors) {
   ASSERT_TRUE(state->exception);
   EXPECT_THROW(std::rethrow_exception(state->exception), std::bad_alloc);
   scope.close();
+}
+
+namespace {
+struct callback_then_throw_token {
+  bool stop_requested() const noexcept { return true; }
+  template <class F>
+  struct callback_type {
+    callback_type(callback_then_throw_token, F f) {
+      f();
+      throw std::bad_alloc{};
+    }
+  };
+};
+struct callback_then_throw_env {
+  auto query(bexec::get_stop_token_t) const noexcept {
+    return callback_then_throw_token{};
+  }
+};
+struct registration_probe : any_receiver {
+  int* calls;
+  callback_then_throw_env get_env() const noexcept { return {}; }
+  void set_value() noexcept {
+    ++*calls;
+    ADD_FAILURE() << "value escaped registration";
+  }
+  void set_stopped() noexcept {
+    ++*calls;
+    ADD_FAILURE() << "stopped escaped registration";
+  }
+  void set_error(std::exception_ptr error) noexcept {
+    ++*calls;
+    state->exception = std::move(error);
+  }
+};
+}  // namespace
+
+TEST(basic,
+     future_keeps_consumer_private_when_registration_cancels_then_throws) {
+  bexec::simple_counting_scope scope;
+  stop_trace child;
+  auto future = bexec::spawn_future(until_stop{&child}, scope.get_token());
+  int calls = 0;
+  auto state = std::make_shared<shared_state>();
+  auto op =
+      bexec::connect(std::move(future), registration_probe{{state}, &calls});
+  bexec::start(op);
+  EXPECT_EQ(calls, 1);
+  EXPECT_FALSE(child.destroyed_inside);
+  ASSERT_TRUE(state->exception);
+  EXPECT_THROW(std::rethrow_exception(state->exception), std::bad_alloc);
+  scope.close();
+  EXPECT_TRUE(bexec::this_thread::sync_wait(scope.join()));
 }
 
 }  // namespace bexec_tests

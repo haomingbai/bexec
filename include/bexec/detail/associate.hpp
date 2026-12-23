@@ -594,6 +594,9 @@ class spawn_future_receiver {
   const Env* env_;
 };
 
+// The mutex decides which result wins and who may deliver it. Lifetime is
+// separate: the child and the consumer each retain the state until their last
+// access. Either side can finish first, even on the same call stack.
 template <class Sender, class Token, class Env, class ByteAllocator>
 class spawn_future_state {
  public:
@@ -635,86 +638,103 @@ class spawn_future_state {
   [[nodiscard]] result_variant& result() noexcept { return result_; }
 
   void complete() noexcept {
-    delivery d;
+    delivery claimed;
     {
       std::lock_guard lock(mutex_);
-      completed_ = true;
-      d = take_delivery_locked();
+      // Publish result_ only if cancellation has not already won.
+      if (outcome_ == outcome::pending) {
+        outcome_ = outcome::child;
+        claimed = claim_delivery_locked();
+      }
     }
-    if (d.receiver) dispatch(d);
+    claimed.dispatch();
     release_side();  // producer
   }
 
   template <class Receiver>
   void consume(Receiver& receiver) noexcept {
-    delivery d;
+    delivery claimed;
     {
       std::lock_guard lock(mutex_);
       consumer_ = &receiver;
       deliver_ = deliver_to_receiver<Receiver>;
-      deliver_stopped_ = deliver_stopped_to_receiver<Receiver>;
-      d = take_delivery_locked();
+      claimed = claim_delivery_locked();
     }
-    if (d.receiver) dispatch(d);
+    claimed.dispatch();
   }
 
   void try_cancel() noexcept {
     {
       std::lock_guard lock(mutex_);
-      if (completed_ || stopped_) return;
-      // Commit before forwarding because a child may recover synchronously.
-      stopped_ = true;
-      cancelling_ = true;
+      if (outcome_ != outcome::pending) return;
+      // Decide before a child can recover synchronously. Even a child that
+      // completes on another thread must leave the stop source alive.
+      outcome_ = outcome::forwarding_stop;
     }
     stop_source_.request_stop();
-    delivery d;
+
+    delivery claimed;
     {
       std::lock_guard lock(mutex_);
-      cancelling_ = false;
-      d = take_delivery_locked();
+      outcome_ = outcome::stopped;
+      claimed = claim_delivery_locked();
     }
-    if (d.receiver) dispatch(d);
+    claimed.dispatch();
   }
 
   void abandon() noexcept {
     bool request;
     {
       std::lock_guard lock(mutex_);
-      request = !completed_;
+      request = outcome_ == outcome::pending;
     }
     if (request) stop_source_.request_stop();
     release_side();  // consumer, including the entire stop request
   }
 
  private:
+  // Under mutex_, pending becomes either child or forwarding_stop. Only
+  // the thread returning from request_stop() can advance the latter to
+  // stopped. A later child completion still releases the producer side.
+  enum class outcome { pending, child, forwarding_stop, stopped };
+
   struct delivery {
+    spawn_future_state* owner = nullptr;
     void* receiver = nullptr;
     bool stopped = false;
+
+    // An empty claim must touch only this local object. After unlocking,
+    // another thread may already have delivered and destroyed the state.
+    void dispatch() const noexcept {
+      if (!owner) return;
+      owner->deliver_(*this);
+      owner->release_side();  // consumer, after callback removal and delivery
+    }
   };
 
-  delivery take_delivery_locked() noexcept {
-    if (cancelling_ || !consumer_ || (!completed_ && !stopped_)) return {};
-    return {std::exchange(consumer_, nullptr), stopped_};
-  }
-
-  void dispatch(delivery d) noexcept {
-    // The delivery owns the consumer side through callback deregistration.
-    if (d.stopped) {
-      deliver_stopped_(d.receiver);
-    } else {
-      deliver_(this, d.receiver);
+  // Taking the receiver grants exclusive delivery. Unregister outside the
+  // lock because a concurrent callback may need mutex_ to return.
+  delivery claim_delivery_locked() noexcept {
+    if (!consumer_ || outcome_ == outcome::pending ||
+        outcome_ == outcome::forwarding_stop) {
+      return {};
     }
-    release_side();
+    return {this, std::exchange(consumer_, nullptr),
+            outcome_ == outcome::stopped};
   }
 
   void release_side() noexcept {
+    // The second exit acquires the first side's final accesses.
     if (released_.test_and_set(std::memory_order_acq_rel)) destroy_self();
   }
 
   template <class Receiver>
-  static void deliver_to_receiver(spawn_future_state* state,
-                                  void* raw_receiver) noexcept {
-    Receiver& receiver = *static_cast<Receiver*>(raw_receiver);
+  static void deliver_to_receiver(const delivery& claimed) noexcept {
+    auto& receiver = *static_cast<Receiver*>(claimed.receiver);
+    if (claimed.stopped) {
+      bexec::set_stopped(std::move(receiver));
+      return;
+    }
     std::visit(
         [&receiver](auto& result) noexcept {
           using result_type = remove_cvref_t<decltype(result)>;
@@ -726,16 +746,11 @@ class spawn_future_state {
                 result);
           }
         },
-        state->result_);
-  }
-
-  template <class Receiver>
-  static void deliver_stopped_to_receiver(void* raw_receiver) noexcept {
-    Receiver& receiver = *static_cast<Receiver*>(raw_receiver);
-    bexec::set_stopped(std::move(receiver));
+        claimed.owner->result_);
   }
 
   void destroy_self() noexcept {
+    // The local association keeps join() pending through deallocation.
     association_type association = std::move(association_);
     allocator_type allocator{std::move(byte_allocator_)};
     spawn_future_state* self = this;
@@ -749,15 +764,16 @@ class spawn_future_state {
   operation_type operation_;
   association_type association_;
   result_variant result_;
+
+  // consume() publishes consumer_ and deliver_ together under the mutex.
+  // Only the successful claimant reads the immutable function pointer.
   std::mutex mutex_;
   void* consumer_{nullptr};
-  void (*deliver_)(spawn_future_state*, void*) noexcept {nullptr};
-  void (*deliver_stopped_)(void*) noexcept {nullptr};
-  bool completed_{false};
-  bool stopped_{false};
-  // Exactly one producer arrival and one consumer arrival.
+  void (*deliver_)(const delivery&) noexcept {nullptr};
+  outcome outcome_{outcome::pending};
+
+  // Exactly one producer exit and one consumer exit, independent of outcome.
   std::atomic_flag released_ = ATOMIC_FLAG_INIT;
-  bool cancelling_{false};
 };
 
 template <class State>
@@ -839,8 +855,8 @@ class spawn_future_sender {
   template <class Receiver>
   class operation {
    private:
-    using stop_token_type = decltype(bexec::get_stop_token(
-        bexec::get_env(std::declval<Receiver&>())));
+    using env_type = receiver_env_t<Receiver>;
+    using stop_token_type = token_for<env_type>;
     using stop_callback_type =
         typename stop_token_type::template callback_type<cancel_callback>;
 
@@ -888,27 +904,31 @@ class spawn_future_sender {
     operation& operator=(operation&&) = delete;
 
     void start() noexcept {
-      using env = decltype(bexec::get_env(receiver_));
-      auto arm = [this] {
-        stop_callback_.emplace(bexec::get_stop_token(bexec::get_env(receiver_)),
-                               cancel_callback{state_.get()});
-      };
-      if constexpr (registration_nothrow<env>) {
-        arm();
+      // Registration may invoke inline and then throw. Keep the consumer
+      // handle private until construction succeeds so neither path can
+      // deliver to a partially initialized operation.
+      if constexpr (registration_nothrow<env_type>) {
+        register_stop_callback();
       } else {
         try {
-          arm();
+          register_stop_callback();
         } catch (...) {
           auto error = std::current_exception();
-          state_ = spawn_future_state_handle<State>{};
+          state_.release()->abandon();
           bexec::set_error(std::move(receiver_), std::move(error));
           return;
         }
       }
+      // Publishing the receiver can immediately complete and destroy *this.
       state_.release()->consume(future_receiver_);
     }
 
    private:
+    void register_stop_callback() {
+      stop_callback_.emplace(bexec::get_stop_token(bexec::get_env(receiver_)),
+                             cancel_callback{state_.get()});
+    }
+
     spawn_future_state_handle<State> state_;
     Receiver receiver_;
     std::optional<stop_callback_type> stop_callback_;

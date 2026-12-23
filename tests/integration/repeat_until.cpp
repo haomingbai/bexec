@@ -15,6 +15,7 @@
 #include <bexec/sync_wait.hpp>
 #include <bexec/then.hpp>
 #include <memory>
+#include <stdexcept>
 #include <variant>
 
 #include "test_support.hpp"
@@ -62,6 +63,40 @@ TEST(integration, repeat_until_forwards_future_registration_failure) {
   EXPECT_TRUE(bexec::this_thread::sync_wait(scope.join()));
   ASSERT_TRUE(state->exception);
   EXPECT_THROW(std::rethrow_exception(state->exception), std::bad_alloc);
+}
+
+namespace {
+struct failed_scheduled_connect {
+  using completion_signatures =
+      bexec::completion_signatures<bexec::set_value_t(int),
+                                   bexec::set_error_t(throwing_value)>;
+
+  template <class Self, class Env>
+  static consteval auto get_completion_signatures() {
+    if constexpr (requires(const Env& env) { bexec::get_scheduler(env); }) {
+      return bexec::completion_signatures<
+          bexec::set_value_t(int), bexec::set_error_t(std::exception_ptr)>{};
+    } else {
+      return completion_signatures{};
+    }
+  }
+
+  template <class Receiver>
+  auto connect(Receiver r) const {
+    if constexpr (requires { bexec::get_scheduler(bexec::get_env(r)); }) {
+      throw std::runtime_error("connect");
+    }
+    return bexec::connect(bexec::just(1), std::move(r));
+  }
+};
+}  // namespace
+
+TEST(integration, repeat_until_uses_the_existing_child_exception_channel) {
+  auto work =
+      bexec::repeat_until([]() noexcept { return failed_scheduled_connect{}; },
+                          []() noexcept { return true; });
+  EXPECT_THROW((void)bexec::this_thread::sync_wait(std::move(work)),
+               std::runtime_error);
 }
 
 }  // namespace bexec_tests

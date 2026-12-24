@@ -202,6 +202,33 @@ struct variant_receiver {
   void set_stopped() noexcept { state->signal = signal_kind::stopped; }
 };
 
+// Borrowing is cheap and nonthrowing. Moving an intermediate copy is not.
+struct borrowed_payload {
+  borrowed_payload() = default;
+  borrowed_payload(const borrowed_payload&) noexcept = default;
+  borrowed_payload(borrowed_payload&&) { throw std::runtime_error("moved"); }
+};
+
+template <class Tag>
+struct borrowed_completion {
+  using completion_signatures =
+      bexec::completion_signatures<Tag(const borrowed_payload&)>;
+
+  template <class Receiver>
+  struct operation {
+    Receiver receiver;
+    void start() noexcept {
+      const borrowed_payload payload;
+      Tag{}(std::move(receiver), payload);
+    }
+  };
+
+  template <class Receiver>
+  auto connect(Receiver receiver) const noexcept {
+    return operation<Receiver>{std::move(receiver)};
+  }
+};
+
 /**
  * @brief Value whose move/copy construction throws.
  *

@@ -54,6 +54,21 @@ static_assert(
         throwing_factory_repeat>::template count_of<bexec::set_error_t>() == 1,
     "throwing factory repeat_until must declare set_error(exception_ptr)");
 
+TEST(basic, repeat_until_only_copies_borrowed_completions) {
+  auto check = [](auto child, signal_kind expected) {
+    auto work = bexec::repeat_until([child]() noexcept { return child; },
+                                    []() noexcept { return true; });
+    static_assert(!decltype(work)::need_exception_ptr);
+    any_receiver out;
+    auto op = bexec::connect(std::move(work), out);
+    bexec::start(op);
+    EXPECT_EQ(out.state->signal, expected);
+    EXPECT_FALSE(out.state->exception);
+  };
+  check(borrowed_completion<bexec::set_value_t>{}, signal_kind::value);
+  check(borrowed_completion<bexec::set_error_t>{}, signal_kind::error);
+}
+
 TEST(basic, repeat_until_completion_paths) {
   {
     int count = 0;

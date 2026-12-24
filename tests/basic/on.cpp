@@ -125,6 +125,31 @@ TEST(basic, stored_completions_have_owned_signatures) {
 }
 
 namespace {
+struct staged_receiver : any_receiver {
+  bexec::run_loop::scheduler back;
+  auto get_env() const noexcept { return bexec::env_with_scheduler{back}; }
+};
+}  // namespace
+
+TEST(basic, on_constructs_borrowed_completions_in_the_return_slot) {
+  auto check = [](auto child, signal_kind expected) {
+    bexec::run_loop target, back;
+    staged_receiver out{{}, back.get_scheduler()};
+    auto op = bexec::connect(bexec::on(target.get_scheduler(), child), out);
+    bexec::start(op);
+    target.finish();
+    target.run();
+    EXPECT_EQ(out.state->signal, signal_kind::none);
+    back.finish();
+    back.run();
+    EXPECT_EQ(out.state->signal, expected);
+    EXPECT_FALSE(out.state->exception);
+  };
+  check(borrowed_completion<bexec::set_value_t>{}, signal_kind::value);
+  check(borrowed_completion<bexec::set_error_t>{}, signal_kind::error);
+}
+
+namespace {
 struct stopped_scheduler {
   auto schedule() const noexcept { return bexec::just_stopped(); }
   bool operator==(const stopped_scheduler&) const = default;
@@ -149,15 +174,11 @@ struct bad_error_sender {
 }  // namespace
 
 TEST(basic, on_stages_an_error_storage_exception_for_return) {
-  struct receiver : any_receiver {
-    bexec::run_loop::scheduler back;
-    auto get_env() const noexcept { return bexec::env_with_scheduler{back}; }
-  };
   bexec::run_loop target, back;
   auto state = std::make_shared<shared_state>();
   auto work = bexec::on(target.get_scheduler(), bad_error_sender{});
-  auto op =
-      bexec::connect(std::move(work), receiver{{state}, back.get_scheduler()});
+  auto op = bexec::connect(std::move(work),
+                           staged_receiver{{state}, back.get_scheduler()});
   bexec::start(op);
   target.finish();
   target.run();

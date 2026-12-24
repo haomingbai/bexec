@@ -204,6 +204,12 @@ bexec::let_error(sender, fn)
 bexec::let_stopped(sender, fn)
 ```
 
+Each matching upstream signature must invoke the stored callable as an
+lvalue and produce a sender. The direct and pipe forms check the same
+requirements. An unselected channel never instantiates the callable.
+As with [completion adaptors](completion-adaptors.md), move a named
+closure into the pipe when its callable is move-only.
+
 ## Completion Signatures
 
 Both the upstream sender and the selected child see the downstream receiver's

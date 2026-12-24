@@ -6,6 +6,16 @@ collapses multiple value completions into a single variant value.
 
 All adaptors can be used as free functions or through pipe syntax.
 
+For `then` and `upon_*`, the stored callable runs as an lvalue. It must
+accept every signature of the selected kind. Other completion kinds pass
+through unchanged. An incompatible default signature rules out both
+direct and piped calls. If only a receiver environment changes the
+arguments to an incompatible set, `sender_in<Sender, Env>` is false.
+
+Piping a named closure copies its callable directly into the sender.
+For a move-only callable use `sender | std::move(closure)` or pipe a
+temporary closure.
+
 ## Pipeline Transformation
 
 ```mermaid

@@ -15,6 +15,7 @@
 #include <bexec/just.hpp>
 #include <bexec/operation_state.hpp>
 #include <bexec/sender.hpp>
+#include <concepts>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -33,6 +34,17 @@ struct guarded_move {
   }
 };
 }  // namespace
+
+// Class template deduction copies a sender. Factories must still wrap it.
+using value_sender = bexec::just_sender<int>;
+using error_sender = bexec::just_error_sender<int>;
+static_assert(std::same_as<decltype(bexec::just_sender(1)), value_sender>);
+static_assert(
+    std::same_as<decltype(bexec::just_error_sender(1)), error_sender>);
+static_assert(std::same_as<decltype(bexec::just(bexec::just(1))),
+                           bexec::just_sender<value_sender>>);
+static_assert(std::same_as<decltype(bexec::just_error(bexec::just_error(1))),
+                           bexec::just_error_sender<error_sender>>);
 
 TEST(basic, just_factories_construct_directly_from_lvalues) {
   const borrowed_payload source;

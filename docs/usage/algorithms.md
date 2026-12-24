@@ -111,10 +111,16 @@ the operation state.
 
 ## `repeat_until`
 
-`repeat_until(factory, predicate)` repeatedly creates and starts a fresh child
-sender. After each successful child completion, `predicate()` is called. When the
-predicate returns `true`, the repeat sender forwards the most recent child value
-with `set_value(args...)`.
+`repeat_until(factory, predicate)` connects a fresh child operation on each
+iteration. Both callables are stored by value and invoked as lvalues without
+arguments. The factory must return a sender. A reference result goes directly
+to `connect` with its original value category. Keep a borrowed sender alive for
+as long as its operations require it.
+
+After each successful child completion the loop evaluates the predicate.
+Its result must support conversion to `bool`, including explicit conversion.
+When true, the loop forwards the most recent value with `set_value(args...)`.
+A throwing predicate or conversion uses `set_error(std::exception_ptr)`.
 
 ### Execution Model
 
@@ -172,8 +178,8 @@ The child sees the downstream environment. Its error and stopped completions
 skip the predicate. The loop constructs values and errors directly in the
 operation's result slot. A borrowed object needs one copy into the slot.
 Delivery passes an rvalue reference to that object without an intermediate
-move. This includes errors that
-depend on the environment, such as a future failing to register a stop callback.
+move. This also applies to errors that depend on the environment, such as a
+future failing to register a stop callback.
 The loop also checks cancellation before each iteration.
 
 If the child's `connect` throws, the loop can report that exception through

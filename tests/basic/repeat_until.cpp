@@ -54,6 +54,62 @@ static_assert(
         throwing_factory_repeat>::template count_of<bexec::set_error_t>() == 1,
     "throwing factory repeat_until must declare set_error(exception_ptr)");
 
+using repeat_factory = decltype([] { return bexec::just(); });
+using repeat_predicate = decltype([] { return true; });
+static_assert(
+    std::invocable<bexec::repeat_until_t, repeat_factory, repeat_predicate>);
+static_assert(
+    !std::invocable<bexec::repeat_until_t, repeat_predicate, repeat_predicate>);
+static_assert(
+    !std::invocable<bexec::repeat_until_t, repeat_factory, decltype([] {})>);
+static_assert(!std::invocable<bexec::repeat_until_t, int, repeat_predicate>);
+
+namespace {
+struct reference_child {
+  using completion_signatures =
+      bexec::completion_signatures<bexec::set_value_t(int)>;
+
+  template <class Receiver>
+  auto connect(Receiver r) & noexcept {
+    return bexec::connect(bexec::just(1), std::move(r));
+  }
+
+  template <class Receiver>
+  auto connect(Receiver r) && noexcept {
+    return bexec::connect(bexec::just(2), std::move(r));
+  }
+};
+}  // namespace
+
+TEST(basic, repeat_until_connects_the_factory_result_as_returned) {
+  reference_child child;
+  auto work =
+      bexec::repeat_until([&]() noexcept -> reference_child& { return child; },
+                          []() noexcept { return true; });
+  any_receiver out;
+  auto op = bexec::connect(std::move(work), out);
+  bexec::start(op);
+  EXPECT_EQ(out.state->signal, signal_kind::value);
+  EXPECT_EQ(out.state->int_value, 1);
+}
+
+TEST(basic, repeat_until_reports_throwing_predicate_conversion) {
+  struct decision {
+    explicit operator bool() const { throw std::runtime_error("decision"); }
+  };
+  auto work = bexec::repeat_until([]() noexcept { return bexec::just(1); },
+                                  []() noexcept { return decision{}; });
+  EXPECT_FALSE(decltype(work)::predicate_nothrow);
+  EXPECT_TRUE(decltype(work)::need_exception_ptr);
+  any_receiver out;
+  auto op = bexec::connect(std::move(work), out);
+  bexec::start(op);
+  ASSERT_EQ(out.state->signal, signal_kind::error);
+  ASSERT_TRUE(out.state->exception);
+  EXPECT_THROW(std::rethrow_exception(out.state->exception),
+               std::runtime_error);
+}
+
 TEST(basic, repeat_until_only_copies_borrowed_completions) {
   auto check = [](auto child, signal_kind expected) {
     auto work = bexec::repeat_until([child]() noexcept { return child; },

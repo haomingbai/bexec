@@ -20,6 +20,7 @@
 #include <bexec/completion_signatures.hpp>
 #include <bexec/operation_state.hpp>
 #include <bexec/receiver.hpp>
+#include <concepts>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -35,15 +36,24 @@ class just_sender {
   using completion_signatures =
       bexec::completion_signatures<set_value_t(Values...)>;
 
-  explicit just_sender(Values... values) : values_(std::move(values)...) {}
+  template <class... Args>
+    requires(sizeof...(Args) != 1 ||
+             (!std::same_as<std::remove_cvref_t<Args>, just_sender> && ...)) &&
+            (std::constructible_from<Values, Args> && ...)
+  explicit just_sender(Args&&... values) noexcept(
+      std::is_nothrow_constructible_v<std::tuple<Values...>, Args...>)
+      : values_(std::forward<Args>(values)...) {}
 
   template <class Receiver>
   class operation {
    public:
-    operation(std::tuple<Values...> values, Receiver receiver) noexcept(
-        std::is_nothrow_move_constructible_v<std::tuple<Values...>> &&
+    template <class Tuple>
+      requires std::constructible_from<std::tuple<Values...>, Tuple>
+    operation(Tuple&& values, Receiver receiver) noexcept(
+        std::is_nothrow_constructible_v<std::tuple<Values...>, Tuple> &&
         std::is_nothrow_move_constructible_v<Receiver>)
-        : values_(std::move(values)), receiver_(std::move(receiver)) {}
+        : values_(std::forward<Tuple>(values)),
+          receiver_(std::move(receiver)) {}
 
     /** @brief Completes synchronously with set_value(values...). */
     void start() noexcept {
@@ -78,6 +88,9 @@ class just_sender {
   std::tuple<Values...> values_;
 };
 
+template <class... Values>
+just_sender(Values...) -> just_sender<Values...>;
+
 /**
  * @brief Sender produced by just_error(error).
  */
@@ -87,13 +100,22 @@ class just_error_sender {
   using completion_signatures =
       bexec::completion_signatures<set_error_t(Error)>;
 
-  explicit just_error_sender(Error error) : error_(std::move(error)) {}
+  template <class E>
+    requires(!std::same_as<std::remove_cvref_t<E>, just_error_sender>) &&
+            std::constructible_from<Error, E>
+  explicit just_error_sender(E&& error) noexcept(
+      std::is_nothrow_constructible_v<Error, E>)
+      : error_(std::forward<E>(error)) {}
 
   template <class Receiver>
   class operation {
    public:
-    operation(Error error, Receiver receiver)
-        : error_(std::move(error)), receiver_(std::move(receiver)) {}
+    template <class E>
+      requires std::constructible_from<Error, E>
+    operation(E&& error, Receiver receiver) noexcept(
+        std::is_nothrow_constructible_v<Error, E> &&
+        std::is_nothrow_move_constructible_v<Receiver>)
+        : error_(std::forward<E>(error)), receiver_(std::move(receiver)) {}
 
     /** @brief Completes synchronously with set_error(error). */
     void start() noexcept {
@@ -123,6 +145,9 @@ class just_error_sender {
  private:
   Error error_;
 };
+
+template <class Error>
+just_error_sender(Error) -> just_error_sender<Error>;
 
 /**
  * @brief Sender produced by just_stopped().
@@ -155,7 +180,10 @@ class just_stopped_sender {
  */
 struct just_t {
   template <class... Values>
-  [[nodiscard]] auto operator()(Values&&... values) const {
+    requires(std::constructible_from<std::decay_t<Values>, Values> && ...)
+  [[nodiscard]] auto operator()(Values&&... values) const
+      noexcept(std::is_nothrow_constructible_v<
+               std::tuple<std::decay_t<Values>...>, Values...>) {
     return just_sender<std::decay_t<Values>...>{
         std::forward<Values>(values)...};
   }
@@ -166,7 +194,9 @@ struct just_t {
  */
 struct just_error_t {
   template <class Error>
-  [[nodiscard]] auto operator()(Error&& error) const {
+    requires std::constructible_from<std::decay_t<Error>, Error>
+  [[nodiscard]] auto operator()(Error&& error) const
+      noexcept(std::is_nothrow_constructible_v<std::decay_t<Error>, Error>) {
     return just_error_sender<std::decay_t<Error>>{std::forward<Error>(error)};
   }
 };
@@ -175,7 +205,7 @@ struct just_error_t {
  * @brief Function object that creates just_stopped senders.
  */
 struct just_stopped_t {
-  [[nodiscard]] just_stopped_sender operator()() const { return {}; }
+  [[nodiscard]] just_stopped_sender operator()() const noexcept { return {}; }
 };
 
 inline constexpr just_t just{};

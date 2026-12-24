@@ -63,7 +63,15 @@ auto result = bexec::this_thread::sync_wait(
 The first child to report an error or stopped decides the result. It requests
 stop through the group's internal stop source. The group waits for all
 children and any in-progress forwarding of an external stop before delivery.
-The winning error keeps its original type.
+The group stores the winning error in its operation state until the last
+arrival. A borrowed `const E&` therefore becomes an owned `E` and is
+delivered as an rvalue. If storage throws, the group delivers the exception
+through `set_error(std::exception_ptr)`. A `std::monostate` error is a
+regular error and still triggers exactly one call to `set_error`.
+
+The receiver only needs the completion functions advertised for its
+environment. For example, `when_all(just(1))` with an empty environment
+only calls `set_value(int)`.
 
 If registering the downstream stop callback throws, no children start and the
 receiver gets `set_error(std::exception_ptr)`. With `inplace_stop_token` or a

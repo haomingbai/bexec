@@ -20,7 +20,6 @@
 
 #include <bexec/completion_signatures.hpp>
 #include <bexec/concepts.hpp>
-#include <bexec/detail/operation.hpp>
 #include <bexec/detail/then.hpp>
 #include <bexec/detail/type_traits.hpp>
 #include <bexec/sender.hpp>
@@ -71,6 +70,10 @@ template <sender Sender, class Tag, class Fn>
  */
 template <class Tag, class Sender, class Fn>
 class completion_adaptor_sender {
+  template <class Receiver>
+  using wrapped_receiver =
+      detail::completion_adaptor_receiver<Tag, Receiver, Fn>;
+
  public:
   using completion_signatures =
       detail::completion_adaptor_completion_signatures_t<Tag, Fn, Sender>;
@@ -90,45 +93,20 @@ class completion_adaptor_sender {
         fn_(std::forward<FnArg>(fn)) {}
 
   template <class Receiver>
-  auto connect(Receiver receiver) && noexcept(
-      std::is_nothrow_move_constructible_v<Sender> &&
-      std::is_nothrow_move_constructible_v<Fn> &&
-      std::is_nothrow_move_constructible_v<Receiver> &&
-      noexcept(bexec::connect(
-          std::declval<Sender>(),
-          std::declval<
-              detail::completion_adaptor_receiver<Tag, Receiver, Fn>>()))) {
-    using wrapped_type = detail::completion_adaptor_receiver<Tag, Receiver, Fn>;
-    using operation_type = decltype(bexec::connect(
-        std::declval<Sender>(), std::declval<wrapped_type>()));
-
-    return detail::pass_through_operation<operation_type>{
-        std::in_place, [sender = std::move(sender_), fn = std::move(fn_),
-                        receiver = std::move(receiver)]() mutable {
-          auto wrapped = wrapped_type{std::move(receiver), std::move(fn)};
-          return bexec::connect(std::move(sender), std::move(wrapped));
-        }};
+  auto connect(Receiver receiver) && noexcept(noexcept(bexec::connect(
+      std::move(sender_),
+      wrapped_receiver<Receiver>{std::move(receiver), std::move(fn_)}))) {
+    return bexec::connect(
+        std::move(sender_),
+        wrapped_receiver<Receiver>{std::move(receiver), std::move(fn_)});
   }
 
   template <class Receiver>
     requires std::copy_constructible<Sender> && std::copy_constructible<Fn>
-  auto connect(Receiver receiver) const& noexcept(
-      std::is_nothrow_copy_constructible_v<Sender> &&
-      std::is_nothrow_copy_constructible_v<Fn> &&
-      std::is_nothrow_move_constructible_v<Receiver> &&
-      noexcept(bexec::connect(
-          std::declval<const Sender&>(),
-          std::declval<
-              detail::completion_adaptor_receiver<Tag, Receiver, Fn>>()))) {
-    using wrapped_type = detail::completion_adaptor_receiver<Tag, Receiver, Fn>;
-    using operation_type = decltype(bexec::connect(
-        std::declval<const Sender&>(), std::declval<wrapped_type>()));
-
-    return detail::pass_through_operation<operation_type>{
-        std::in_place, [this, receiver = std::move(receiver)]() mutable {
-          auto wrapped = wrapped_type{std::move(receiver), fn_};
-          return bexec::connect(sender_, std::move(wrapped));
-        }};
+  auto connect(Receiver receiver) const& noexcept(noexcept(bexec::connect(
+      sender_, wrapped_receiver<Receiver>{std::move(receiver), fn_}))) {
+    return bexec::connect(sender_,
+                          wrapped_receiver<Receiver>{std::move(receiver), fn_});
   }
 
  private:

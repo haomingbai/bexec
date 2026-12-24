@@ -187,10 +187,8 @@ struct when_all_t {
  */
 struct when_all_with_variant_t {
   template <sender... Senders>
-    requires(
-        sizeof...(Senders) != 0 &&
-        (std::constructible_from<detail::remove_cvref_t<Senders>, Senders> &&
-         ...))
+    requires(sizeof...(Senders) != 0 &&
+             (std::invocable<into_variant_t, Senders> && ...))
   [[nodiscard]] auto operator()(Senders&&... senders) const {
     return when_all_t{}(bexec::into_variant(std::forward<Senders>(senders))...);
   }

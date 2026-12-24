@@ -95,7 +95,7 @@ struct completion_adaptor_signature;
 
 template <class Result>
 struct value_signature_result {
-  using type = set_value_t(std::decay_t<Result>);
+  using type = set_value_t(Result);
 };
 
 template <>
@@ -653,26 +653,12 @@ using into_variant_value_signature_list_t =
                       set_value_t(
                           into_variant_value_variant_t<Sender, Env...>)>;
 
-template <class Variant, class TupleList>
-struct variant_all_tuples_nothrow;
-
-template <class Variant, class... Tuples>
-struct variant_all_tuples_nothrow<Variant, type_list<Tuples...>>
-    : std::bool_constant<(std::is_nothrow_constructible_v<Variant, Tuples> &&
-                          ...)> {};
-
 template <class Sender, class... Env>
 struct into_variant_completion_signatures {
   using value_variant = into_variant_value_variant_t<Sender, Env...>;
   using values = into_variant_value_signature_list_t<Sender, Env...>;
-  // The runtime fast path stores the tuple, then wraps it into the variant via
-  // std::variant's converting constructor. Mirror both conditions.
   static constexpr bool values_nothrow =
-      all_values_nothrow_store_v<
-          sender_completion_signatures_t<Sender, Env...>> &&
-      variant_all_tuples_nothrow<
-          value_variant,
-          sender_unique_value_tuple_list_t<Sender, Env...>>::value;
+      all_values_nothrow_store_v<sender_completion_signatures_t<Sender, Env...>>;
   using errors = set_error_signatures_from_type_list_t<
       unique_type_list_t<concat_type_lists_t<
           sender_error_types_t<Sender, Env...>,

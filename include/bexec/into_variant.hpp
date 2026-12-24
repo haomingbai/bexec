@@ -15,8 +15,6 @@
 
 #include <bexec/completion_signatures.hpp>
 #include <bexec/concepts.hpp>
-#include <bexec/detail/config.hpp>
-#include <bexec/detail/operation.hpp>
 #include <bexec/detail/type_traits.hpp>
 #include <bexec/receiver.hpp>
 #include <bexec/sender.hpp>
@@ -33,7 +31,8 @@ namespace detail {
 template <class Receiver, class ValueVariant>
 class into_variant_receiver {
  public:
-  explicit into_variant_receiver(Receiver receiver)
+  explicit into_variant_receiver(Receiver&& receiver) noexcept(
+      std::is_nothrow_move_constructible_v<Receiver>)
       : receiver_(std::move(receiver)) {}
 
   [[nodiscard]] auto get_env() const
@@ -44,22 +43,17 @@ class into_variant_receiver {
   template <class... Args>
   void set_value(Args&&... args) noexcept {
     using tuple_type = decayed_tuple<Args...>;
-    if constexpr (std::is_nothrow_constructible_v<tuple_type, Args...> &&
-                  std::is_nothrow_constructible_v<ValueVariant, tuple_type>) {
-      // The alternative tuple and its wrap into the variant are both nothrow.
-      // Construct the tuple first and store it through std::variant's
-      // converting constructor (conditionally noexcept per the standard),
-      // keeping this path free of exception-handling constructs so it also
-      // compiles under -fno-exceptions. The in_place_type_t constructor of
-      // std::variant is not specified noexcept and cannot back a portable
-      // noexcept fast path.
+    const auto deliver = [&] {
       bexec::set_value(std::move(receiver_),
-                       ValueVariant{tuple_type{std::forward<Args>(args)...}});
+                       ValueVariant{std::in_place_type<tuple_type>,
+                                    std::forward<Args>(args)...});
+    };
+    // In-place construction can only throw when the tuple constructor does.
+    if constexpr (std::is_nothrow_constructible_v<tuple_type, Args...>) {
+      deliver();
     } else {
       try {
-        bexec::set_value(std::move(receiver_),
-                         ValueVariant{std::in_place_type<tuple_type>,
-                                      std::forward<Args>(args)...});
+        deliver();
       } catch (...) {
         bexec::set_error(std::move(receiver_), std::current_exception());
       }
@@ -105,39 +99,19 @@ class into_variant_sender {
       : sender_(std::forward<SenderArg>(sender)) {}
 
   template <class Receiver>
-  auto connect(Receiver receiver) && noexcept(
-      std::is_nothrow_move_constructible_v<Sender> &&
-      std::is_nothrow_move_constructible_v<Receiver> &&
-      noexcept(bexec::connect(std::declval<Sender>(),
-                              std::declval<wrapped_receiver<Receiver>>()))) {
-    using wrapped_type = wrapped_receiver<Receiver>;
-    using operation_type = decltype(bexec::connect(
-        std::declval<Sender>(), std::declval<wrapped_type>()));
-
-    return detail::pass_through_operation<operation_type>{
-        std::in_place, [sender = std::move(sender_),
-                        receiver = std::move(receiver)]() mutable {
-          return bexec::connect(std::move(sender),
-                                wrapped_type{std::move(receiver)});
-        }};
+  auto connect(Receiver receiver) && noexcept(noexcept(bexec::connect(
+      std::move(sender_), wrapped_receiver<Receiver>{std::move(receiver)}))) {
+    return bexec::connect(std::move(sender_),
+                          wrapped_receiver<Receiver>{std::move(receiver)});
   }
 
   template <class Receiver>
     requires std::copy_constructible<Sender>
-  auto connect(Receiver receiver) const& noexcept(
-      std::is_nothrow_copy_constructible_v<Sender> &&
-      std::is_nothrow_move_constructible_v<Receiver> &&
-      noexcept(bexec::connect(
-          std::declval<const Sender&>(),
-          std::declval<wrapped_receiver<Receiver, const Sender&>>()))) {
-    using wrapped_type = wrapped_receiver<Receiver, const Sender&>;
-    using operation_type = decltype(bexec::connect(
-        std::declval<const Sender&>(), std::declval<wrapped_type>()));
-
-    return detail::pass_through_operation<operation_type>{
-        std::in_place, [this, receiver = std::move(receiver)]() mutable {
-          return bexec::connect(sender_, wrapped_type{std::move(receiver)});
-        }};
+  auto connect(Receiver receiver) const& noexcept(noexcept(bexec::connect(
+      sender_,
+      wrapped_receiver<Receiver, const Sender&>{std::move(receiver)}))) {
+    return bexec::connect(sender_, wrapped_receiver<Receiver, const Sender&>{
+                                       std::move(receiver)});
   }
 
  private:

@@ -32,8 +32,12 @@ namespace bexec::detail {
 template <class Tag, class Receiver, class Fn>
 class completion_adaptor_receiver {
  public:
-  completion_adaptor_receiver(Receiver receiver, Fn fn)
-      : receiver_(std::move(receiver)), fn_(std::move(fn)) {}
+  template <class FnArg>
+    requires std::constructible_from<Fn, FnArg>
+  completion_adaptor_receiver(Receiver&& receiver, FnArg&& fn) noexcept(
+      std::is_nothrow_move_constructible_v<Receiver> &&
+      std::is_nothrow_constructible_v<Fn, FnArg>)
+      : receiver_(std::move(receiver)), fn_(std::forward<FnArg>(fn)) {}
 
   [[nodiscard]] auto get_env() const
       noexcept(noexcept(bexec::get_env(receiver_))) {

@@ -14,12 +14,90 @@
 #include <bexec/run_loop.hpp>
 #include <memory>
 #include <stdexcept>
+#include <system_error>
 #include <tuple>
 #include <variant>
 
 #include "test_support.hpp"
 
 namespace bexec_tests {
+
+namespace {
+struct status_scheduler {
+  std::error_code status;
+  auto schedule() const noexcept { return bexec::just(status); }
+  bool operator==(const status_scheduler&) const = default;
+};
+
+struct data_scheduler {
+  auto schedule() const noexcept { return bexec::just(1); }
+  bool operator==(const data_scheduler&) const = default;
+};
+static_assert(!std::invocable<bexec::starts_on_t, data_scheduler,
+                              decltype(bexec::just())>);
+static_assert(
+    !std::invocable<bexec::on_t, data_scheduler, decltype(bexec::just())>);
+
+struct failed_return_scheduler {
+  auto schedule() const noexcept { return bexec::just_error(17); }
+  bool operator==(const failed_return_scheduler&) const = default;
+};
+}  // namespace
+
+TEST(basic, on_declares_the_return_scheduler_error) {
+  struct receiver : any_receiver {
+    auto get_env() const noexcept {
+      return bexec::env_with_scheduler{failed_return_scheduler{}};
+    }
+    using any_receiver::set_error;
+    void set_error(int error) noexcept {
+      state->signal = signal_kind::error;
+      state->int_value = error;
+    }
+  };
+  bexec::run_loop target;
+  auto work = bexec::on(target.get_scheduler(), bexec::just(42));
+  receiver out;
+  using signals = bexec::completion_signatures_of_t<decltype(work),
+                                                    decltype(out.get_env())>;
+  EXPECT_EQ(signals::count_of<bexec::set_error_t>(), 2u);
+  auto op = bexec::connect(std::move(work), out);
+  bexec::start(op);
+  target.finish();
+  target.run();
+  EXPECT_EQ(out.state->signal, signal_kind::error);
+  EXPECT_EQ(out.state->int_value, 17);
+}
+
+TEST(basic, starts_on_accepts_status_and_propagates_failure) {
+  for (bool fail : {false, true}) {
+    const auto ec = fail ? std::make_error_code(std::errc::operation_canceled)
+                         : std::error_code{};
+    auto work = bexec::starts_on(status_scheduler{ec}, bexec::just(42));
+    using errors = bexec::error_types_of_t<decltype(work)>;
+    static_assert(
+        std::same_as<errors,
+                     std::variant<std::error_code, std::exception_ptr>>);
+    struct receiver : any_receiver {
+      std::error_code* observed;
+      using any_receiver::set_error;
+      void set_error(std::error_code error) noexcept {
+        *observed = error;
+        state->signal = signal_kind::error;
+      }
+    };
+    std::error_code observed;
+    receiver out{{}, &observed};
+    auto op = bexec::connect(std::move(work), out);
+    bexec::start(op);
+    EXPECT_EQ(out.state->signal,
+              fail ? signal_kind::error : signal_kind::value);
+    EXPECT_EQ(observed, ec);
+    if (!fail) {
+      EXPECT_EQ(out.state->int_value, 42);
+    }
+  }
+}
 
 TEST(basic, starts_on_defers_source_start) {
   bexec::run_loop loop;

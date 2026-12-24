@@ -23,7 +23,9 @@
 #include <bexec/sender.hpp>
 #include <bexec/then.hpp>
 #include <bexec/when_all.hpp>
+#include <concepts>
 #include <exception>
+#include <memory>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -94,7 +96,71 @@ struct env_dependent_sender {
   }
 };
 
+template <class S, class C>
+concept pipeable =
+    requires(S&& s, C&& c) { std::forward<S>(s) | std::forward<C>(c); };
+
+struct alternate_values {
+  using completion_signatures =
+      bexec::completion_signatures<bexec::set_value_t(int),
+                                   bexec::set_value_t()>;
+};
+
 }  // namespace
+
+TEST(basic, adaptor_constraints_check_every_selected_signature) {
+  using value = decltype(bexec::just(1));
+  using error = decltype(bexec::just_error(1));
+  using stopped = decltype(bexec::just_stopped());
+  using unary = decltype([](int) { return 1; });
+  using nullary = decltype([] { return 1; });
+  using child = decltype([](int) { return bexec::just(); });
+
+  static_assert(!std::invocable<bexec::then_t, value, nullary>);
+  static_assert(!std::invocable<bexec::upon_error_t, error, nullary>);
+  static_assert(!std::invocable<bexec::upon_stopped_t, stopped, unary>);
+  static_assert(!std::invocable<bexec::let_value_t, value, unary>);
+  static_assert(!std::invocable<bexec::let_error_t, error, unary>);
+  static_assert(!std::invocable<bexec::let_stopped_t, stopped, nullary>);
+  static_assert(!std::invocable<bexec::then_t, alternate_values, unary>);
+  static_assert(!std::invocable<bexec::let_value_t, alternate_values, child>);
+  static_assert(!pipeable<value, decltype(bexec::then(nullary{}))>);
+  static_assert(!pipeable<error, decltype(bexec::let_error(unary{}))>);
+
+  // No selected signatures means the callable will never be invoked.
+  static_assert(std::invocable<bexec::then_t, error, nullary>);
+  static_assert(std::invocable<bexec::let_value_t, stopped, unary>);
+  static_assert(pipeable<value, decltype(bexec::let_stopped(unary{}))>);
+}
+
+TEST(basic, adaptor_constraints_respect_move_only_functions) {
+  auto check = []<class Adaptor>(Adaptor adapt) {
+    auto fn = [p = std::make_unique<int>(7)](int n) {
+      return bexec::just(n + *p);
+    };
+    using fn_type = decltype(fn);
+    using value = decltype(bexec::just(1));
+    using closure = decltype(adapt(std::move(fn)));
+    static_assert(!std::invocable<Adaptor, fn_type&>);
+    static_assert(!std::invocable<Adaptor, value, fn_type&>);
+    static_assert(!std::invocable<const closure&, value>);
+    static_assert(!pipeable<value, closure&>);
+    static_assert(std::invocable<closure, value>);
+    static_assert(pipeable<value, closure>);
+  };
+  check(bexec::then);
+  check(bexec::let_value);
+}
+
+TEST(basic, adaptor_constraints_follow_the_receiver_environment) {
+  using transformed = decltype(bexec::then(env_dependent_sender{}, [] {}));
+  using chained = decltype(bexec::let_value(env_dependent_sender{},
+                                            [] { return bexec::just(); }));
+  static_assert(bexec::sender_in<transformed>);
+  static_assert(bexec::sender_in<chained>);
+  static_assert(!bexec::sender_in<transformed, flag_env>);
+  static_assert(!bexec::sender_in<chained, flag_env>);
+}
 
 TEST(basic, completion_signature_contracts) {
   using just_int = decltype(bexec::just(1));

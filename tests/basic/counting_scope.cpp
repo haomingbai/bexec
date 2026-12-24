@@ -449,6 +449,33 @@ auto connect_join(bexec::counting_scope& scope, Receiver receiver) {
 
 }  // namespace
 
+namespace {
+struct throwing_join_scheduler {
+  auto schedule() const -> decltype(bexec::just()) {
+    throw std::runtime_error("schedule");
+  }
+  bool operator==(const throwing_join_scheduler&) const = default;
+};
+}  // namespace
+
+TEST(basic, deferred_join_reports_schedule_creation_failure) {
+  struct receiver : any_receiver {
+    auto get_env() const noexcept {
+      return bexec::env_with_scheduler{throwing_join_scheduler{}};
+    }
+  };
+  bexec::simple_counting_scope scope;
+  auto active = scope.get_token().try_associate();
+  receiver out;
+  auto op = bexec::connect(scope.join(), out);
+  bexec::start(op);
+  EXPECT_EQ(out.state->signal, signal_kind::none);
+  active = {};
+  ASSERT_TRUE(out.state->exception);
+  EXPECT_THROW(std::rethrow_exception(out.state->exception),
+               std::runtime_error);
+}
+
 TEST(basic, counting_scope_lifecycle_paths) {
   {
     bexec::simple_counting_scope scope;

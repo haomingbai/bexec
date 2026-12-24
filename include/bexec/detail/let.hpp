@@ -18,6 +18,7 @@
 #ifndef BEXEC_INCLUDE_BEXEC_DETAIL_LET_HPP_
 #define BEXEC_INCLUDE_BEXEC_DETAIL_LET_HPP_
 
+#include <bexec/detail/completion_adaptor.hpp>
 #include <bexec/detail/manual_variant.hpp>
 #include <bexec/detail/type_traits.hpp>
 #include <bexec/env.hpp>
@@ -53,12 +54,13 @@ concept nothrow_let_setup = requires {
 };
 
 template <class Tag, class Fn, class Signature, class... Env>
-struct let_signature {
-  using type = type_list<Signature>;
-  static constexpr bool nothrow = true;
-};
+struct let_signature : forwarded_signature<Tag, Signature> {};
 
 template <class Tag, class Fn, class... Env, class... Args>
+  requires std::invocable<Fn&, Args...> &&
+           sender<std::invoke_result_t<Fn&, Args...>> &&
+           valid_completion_signatures<completion_signatures_of_t<
+               std::invoke_result_t<Fn&, Args...>, Env...>>
 struct let_signature<Tag, Fn, Tag(Args...), Env...> {
   using child = std::invoke_result_t<Fn&, Args...>;
   using type = completion_signatures_to_type_list_t<
@@ -67,24 +69,11 @@ struct let_signature<Tag, Fn, Tag(Args...), Env...> {
       nothrow_let_setup<Fn, receiver_ref<let_env_receiver<Env...>>, Args...>;
 };
 
-template <class Tag, class Fn, class Completions, class... Env>
-struct let_completion_signatures;
-
-template <class Tag, class Fn, class... Env, class... Signatures>
-struct let_completion_signatures<Tag, Fn, completion_signatures<Signatures...>,
-                                 Env...> {
-  template <class Signature>
-  using result = let_signature<Tag, Fn, Signature, Env...>;
-  using signals = unique_type_list_t<concat_type_lists_t<
-      typename result<Signatures>::type...,
-      maybe_type_list_t<!(result<Signatures>::nothrow && ...),
-                        set_error_t(std::exception_ptr)>>>;
-  using type = completion_signatures_from_type_list_t<signals>;
-};
-
 template <class Tag, class Fn, class Sender, class... Env>
-using let_completion_signatures_t = typename let_completion_signatures<
-    Tag, Fn, sender_completion_signatures_t<Sender, Env...>, Env...>::type;
+using let_completion_signatures_t =
+    typename adapted_signatures<let_signature, Tag, Fn,
+                                sender_completion_signatures_t<Sender, Env...>,
+                                Env...>::type;
 
 template <class Tag, class Operation, class Receiver>
 class let_receiver {
@@ -167,8 +156,8 @@ class let_operation {
     } else {
       // A third-party connect can depend on more than the environment.
       using signals =
-          typename let_completion_signatures<Tag, Fn, upstream_signals,
-                                             env>::signals;
+          typename adapted_signatures<let_signature, Tag, Fn, upstream_signals,
+                                      env>::signals;
       static_assert(
           type_list_contains_v<set_error_t(std::exception_ptr), signals>,
           "let requires a nonthrowing child connect when its "

@@ -19,7 +19,7 @@
 #define BEXEC_INCLUDE_BEXEC_THEN_HPP_
 
 #include <bexec/completion_signatures.hpp>
-#include <bexec/concepts.hpp>
+#include <bexec/detail/completion_adaptor.hpp>
 #include <bexec/detail/then.hpp>
 #include <bexec/detail/type_traits.hpp>
 #include <bexec/sender.hpp>
@@ -33,37 +33,8 @@ template <class Tag, class Sender, class Fn>
 class completion_adaptor_sender;
 
 template <class Tag, class Fn>
-class completion_adaptor_closure {
- public:
-  template <class FnArg>
-    requires std::constructible_from<Fn, FnArg>
-  explicit completion_adaptor_closure(FnArg&& fn)
-      : fn_(std::forward<FnArg>(fn)) {}
-
-  template <sender Sender>
-    requires std::constructible_from<detail::remove_cvref_t<Sender>, Sender>
-  [[nodiscard]] auto operator()(Sender&& sender) const& {
-    return completion_adaptor_sender<Tag, detail::remove_cvref_t<Sender>, Fn>{
-        std::forward<Sender>(sender), fn_};
-  }
-
-  template <sender Sender>
-    requires std::constructible_from<detail::remove_cvref_t<Sender>, Sender>
-  [[nodiscard]] auto operator()(Sender&& sender) && {
-    return completion_adaptor_sender<Tag, detail::remove_cvref_t<Sender>, Fn>{
-        std::forward<Sender>(sender), std::move(fn_)};
-  }
-
- private:
-  Fn fn_;
-};
-
-template <sender Sender, class Tag, class Fn>
-  requires std::constructible_from<detail::remove_cvref_t<Sender>, Sender>
-[[nodiscard]] auto operator|(Sender&& sender,
-                             completion_adaptor_closure<Tag, Fn> closure) {
-  return std::move(closure)(std::forward<Sender>(sender));
-}
+using completion_adaptor_closure = detail::adaptor_closure<
+    detail::adaptor_factory<completion_adaptor_sender, Tag>, Fn>;
 
 /**
  * @brief Sender adaptor that transforms one completion kind through a callable.
@@ -75,14 +46,12 @@ class completion_adaptor_sender {
       detail::completion_adaptor_receiver<Tag, Receiver, Fn>;
 
  public:
-  using completion_signatures =
-      detail::completion_adaptor_completion_signatures_t<Tag, Fn, Sender>;
+  using completion_signatures = detail::then_signatures_t<Tag, Fn, Sender>;
 
   template <class Self, class Env>
   [[nodiscard]] static consteval auto get_completion_signatures() {
     using upstream = detail::adaptor_upstream_t<Self, Sender>;
-    return typename detail::completion_adaptor_completion_signatures<
-        Tag, Fn, detail::sender_completion_signatures_t<upstream, Env>>::type{};
+    return detail::then_signatures_t<Tag, Fn, upstream, Env>{};
   }
 
   template <class SenderArg, class FnArg>
@@ -120,59 +89,20 @@ using then_sender = completion_adaptor_sender<set_value_t, Sender, Fn>;
 /**
  * @brief Function object that creates or applies then adaptors.
  */
-struct then_t {
-  template <class Fn>
-  [[nodiscard]] auto operator()(Fn&& fn) const {
-    return completion_adaptor_closure<set_value_t, std::decay_t<Fn>>{
-        std::forward<Fn>(fn)};
-  }
-
-  template <sender Sender, class Fn>
-    requires std::constructible_from<detail::remove_cvref_t<Sender>, Sender>
-  [[nodiscard]] auto operator()(Sender&& sender, Fn&& fn) const {
-    return completion_adaptor_sender<
-        set_value_t, detail::remove_cvref_t<Sender>, std::decay_t<Fn>>{
-        std::forward<Sender>(sender), std::forward<Fn>(fn)};
-  }
-};
+struct then_t
+    : detail::adaptor_factory<completion_adaptor_sender, set_value_t> {};
 
 /**
  * @brief Function object that creates or applies upon_error adaptors.
  */
-struct upon_error_t {
-  template <class Fn>
-  [[nodiscard]] auto operator()(Fn&& fn) const {
-    return completion_adaptor_closure<set_error_t, std::decay_t<Fn>>{
-        std::forward<Fn>(fn)};
-  }
-
-  template <sender Sender, class Fn>
-    requires std::constructible_from<detail::remove_cvref_t<Sender>, Sender>
-  [[nodiscard]] auto operator()(Sender&& sender, Fn&& fn) const {
-    return completion_adaptor_sender<
-        set_error_t, detail::remove_cvref_t<Sender>, std::decay_t<Fn>>{
-        std::forward<Sender>(sender), std::forward<Fn>(fn)};
-  }
-};
+struct upon_error_t
+    : detail::adaptor_factory<completion_adaptor_sender, set_error_t> {};
 
 /**
  * @brief Function object that creates or applies upon_stopped adaptors.
  */
-struct upon_stopped_t {
-  template <class Fn>
-  [[nodiscard]] auto operator()(Fn&& fn) const {
-    return completion_adaptor_closure<set_stopped_t, std::decay_t<Fn>>{
-        std::forward<Fn>(fn)};
-  }
-
-  template <sender Sender, class Fn>
-    requires std::constructible_from<detail::remove_cvref_t<Sender>, Sender>
-  [[nodiscard]] auto operator()(Sender&& sender, Fn&& fn) const {
-    return completion_adaptor_sender<
-        set_stopped_t, detail::remove_cvref_t<Sender>, std::decay_t<Fn>>{
-        std::forward<Sender>(sender), std::forward<Fn>(fn)};
-  }
-};
+struct upon_stopped_t
+    : detail::adaptor_factory<completion_adaptor_sender, set_stopped_t> {};
 
 inline constexpr then_t then{};
 inline constexpr upon_error_t upon_error{};

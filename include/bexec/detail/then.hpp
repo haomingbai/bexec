@@ -18,6 +18,7 @@
 #ifndef BEXEC_INCLUDE_BEXEC_DETAIL_THEN_HPP_
 #define BEXEC_INCLUDE_BEXEC_DETAIL_THEN_HPP_
 
+#include <bexec/detail/completion_adaptor.hpp>
 #include <bexec/detail/config.hpp>
 #include <bexec/query.hpp>
 #include <bexec/receiver.hpp>
@@ -28,6 +29,33 @@
 #include <utility>
 
 namespace bexec::detail {
+
+template <class Result>
+struct value_signature_result {
+  using type = set_value_t(Result);
+};
+
+template <>
+struct value_signature_result<void> {
+  using type = set_value_t();
+};
+
+template <class Tag, class Fn, class Signature, class... Env>
+struct then_signature : forwarded_signature<Tag, Signature> {};
+
+template <class Tag, class Fn, class... Env, class... Args>
+  requires std::invocable<Fn&, Args...>
+struct then_signature<Tag, Fn, Tag(Args...), Env...> {
+  using type = type_list<typename value_signature_result<
+      std::invoke_result_t<Fn&, Args...>>::type>;
+  static constexpr bool nothrow = std::is_nothrow_invocable_v<Fn&, Args...>;
+};
+
+template <class Tag, class Fn, class Sender, class... Env>
+using then_signatures_t =
+    typename adapted_signatures<then_signature, Tag, Fn,
+                                sender_completion_signatures_t<Sender, Env...>,
+                                Env...>::type;
 
 template <class Tag, class Receiver, class Fn>
 class completion_adaptor_receiver {

@@ -9,8 +9,7 @@
  *
  * @details
  * Provides cvref removal, variant membership checks, signature gathering
- * helpers, then/let completion transformations, and shared type-list helpers
- * for algorithms.
+ * helpers and shared type-list utilities for algorithms.
  */
 
 #pragma once
@@ -21,7 +20,6 @@
 #include <bexec/completion_signatures.hpp>
 #include <concepts>
 #include <exception>
-#include <functional>
 #include <optional>
 #include <tuple>
 #include <type_traits>
@@ -89,98 +87,6 @@ template <class Sender, class... Env>
 inline constexpr bool sender_sends_stopped_v =
     (sender_completion_signatures_t<Sender, Env...>::template count_of<
          set_stopped_t>() != 0);
-
-template <class Tag, class Fn, class Signature>
-struct completion_adaptor_signature;
-
-template <class Result>
-struct value_signature_result {
-  using type = set_value_t(Result);
-};
-
-template <>
-struct value_signature_result<void> {
-  using type = set_value_t();
-};
-
-template <class Fn, class... Args>
-struct completion_adaptor_signature<set_value_t, Fn, set_value_t(Args...)> {
-  using invoke_result = std::invoke_result_t<Fn&, Args...>;
-  using signature = typename value_signature_result<invoke_result>::type;
-  using type = type_list<signature>;
-};
-
-template <class Tag, class Fn, class... Args>
-  requires(!std::same_as<Tag, set_value_t>)
-struct completion_adaptor_signature<Tag, Fn, set_value_t(Args...)> {
-  using type = type_list<set_value_t(Args...)>;
-};
-
-template <class Fn, class Error>
-struct completion_adaptor_signature<set_error_t, Fn, set_error_t(Error)> {
-  using invoke_result = std::invoke_result_t<Fn&, Error>;
-  using signature = typename value_signature_result<invoke_result>::type;
-  using type = type_list<signature>;
-};
-
-template <class Tag, class Fn, class Error>
-  requires(!std::same_as<Tag, set_error_t>)
-struct completion_adaptor_signature<Tag, Fn, set_error_t(Error)> {
-  using type = type_list<set_error_t(Error)>;
-};
-
-template <class Fn>
-struct completion_adaptor_signature<set_stopped_t, Fn, set_stopped_t()> {
-  using invoke_result = std::invoke_result_t<Fn&>;
-  using signature = typename value_signature_result<invoke_result>::type;
-  using type = type_list<signature>;
-};
-
-template <class Tag, class Fn>
-  requires(!std::same_as<Tag, set_stopped_t>)
-struct completion_adaptor_signature<Tag, Fn, set_stopped_t()> {
-  using type = type_list<set_stopped_t()>;
-};
-
-template <class Tag, class Fn, class Signature>
-struct completion_adaptor_invoke_nothrow : std::true_type {};
-
-template <class Fn, class... Args>
-struct completion_adaptor_invoke_nothrow<set_value_t, Fn, set_value_t(Args...)>
-    : std::is_nothrow_invocable<Fn&, Args...> {};
-
-template <class Fn, class Error>
-struct completion_adaptor_invoke_nothrow<set_error_t, Fn, set_error_t(Error)>
-    : std::is_nothrow_invocable<Fn&, Error> {};
-
-template <class Fn>
-struct completion_adaptor_invoke_nothrow<set_stopped_t, Fn, set_stopped_t()>
-    : std::is_nothrow_invocable<Fn&> {};
-
-template <class Tag, class Fn, class Completions>
-struct completion_adaptor_completion_signatures;
-
-template <class Tag, class Fn, class... Signatures>
-struct completion_adaptor_completion_signatures<
-    Tag, Fn, completion_signatures<Signatures...>> {
-  using transformed = concat_type_lists_t<
-      typename completion_adaptor_signature<Tag, Fn, Signatures>::type...>;
-  static constexpr bool all_nothrow =
-      (completion_adaptor_invoke_nothrow<Tag, Fn, Signatures>::value && ...);
-  using with_exception = unique_type_list_t<concat_type_lists_t<
-      transformed,
-      maybe_type_list_t<!all_nothrow, set_error_t(std::exception_ptr)>>>;
-  using type = completion_signatures_from_type_list_t<with_exception>;
-};
-
-template <class Tag, class Fn, class Sender>
-using completion_adaptor_completion_signatures_t =
-    typename completion_adaptor_completion_signatures<
-        Tag, Fn, sender_completion_signatures_t<Sender>>::type;
-
-template <class Fn, class Sender>
-using then_completion_signatures_t =
-    completion_adaptor_completion_signatures_t<set_value_t, Fn, Sender>;
 
 // An error may be borrowed for the duration of set_error. Storage must own
 // the payload and coalesce references to the same object type.

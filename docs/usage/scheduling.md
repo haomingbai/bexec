@@ -132,9 +132,9 @@ For instance, a future's registration error can enable an `upon_error` handler
 whose value type differs from the original success type.
 
 `starts_on` forwards child arguments directly. `on` stores values and errors
-until return scheduling completes. A borrowed `const T&` is copied into
-storage and delivered as a movable `T`. A downstream callable with distinct
-reference overloads should account for this difference.
+until return scheduling completes. A borrowed `const T&` is copied directly
+into the operation's result slot. The receiver gets an rvalue reference to
+that copy. No intermediate move is needed, even if moving `T` could throw.
 
 Failures during source setup or value/error storage travel back as
 `std::exception_ptr`. If creating or connecting the return schedule throws,

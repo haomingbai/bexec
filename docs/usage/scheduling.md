@@ -109,6 +109,18 @@ flowchart LR
     end
 ```
 
+A scheduling step accepts `set_value()` or `set_value(std::error_code)`.
+A zero status lets the step proceed. A nonzero status completes the adaptor
+with `set_error(std::error_code)` and skips the work for that step.
+Calling `schedule` directly preserves the scheduler's own signature.
+The adaptor checks the step's value types in the receiving environment.
+Other payload types are unsupported.
+
+Scheduler handles and environments must be safe to copy and move without
+throwing when answering `get_env` and scheduler queries. These queries are
+`noexcept`. Creating or connecting a schedule sender may throw. The active
+step reports that failure through `set_error(std::exception_ptr)`.
+
 ### `starts_on`
 
 `starts_on(scheduler, sender)` first completes `schedule(scheduler)`, then
@@ -139,7 +151,9 @@ that copy. No intermediate move is needed, even if moving `T` could throw.
 Failures during source setup or value/error storage travel back as
 `std::exception_ptr`. If creating or connecting the return schedule throws,
 the current thread delivers that exception. A return schedule that completes
-with error or stopped replaces the stored result.
+with error or stopped replaces the stored result. The completion signatures
+for the receiver's environment include the return scheduler's error types.
+The receiver gets these errors directly, including any references.
 
 ```cpp
 bexec::run_loop target;

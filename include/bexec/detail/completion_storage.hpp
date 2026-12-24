@@ -42,5 +42,23 @@ void emplace_completion(std::optional<Variant>& slot, Args&&... args) noexcept {
   }
 }
 
+// Adaptors that stage all three channels distinguish a value from an
+// error of the same type with the wrappers used by completion_variant_t.
+template <class Variant, class... Args>
+void emplace_value_completion(std::optional<Variant>& slot,
+                              Args&&... args) noexcept {
+  emplace_completion<value_completion<decayed_tuple<Args...>>,
+                     error_completion<std::exception_ptr>>(
+      slot, std::forward<Args>(args)...);
+}
+
+template <class Variant, class Error>
+void emplace_error_completion(std::optional<Variant>& slot,
+                              Error&& error) noexcept {
+  emplace_completion<error_completion<std::decay_t<Error>>,
+                     error_completion<std::exception_ptr>>(
+      slot, std::forward<Error>(error));
+}
+
 }  // namespace bexec::detail
 #endif  // BEXEC_INCLUDE_BEXEC_DETAIL_COMPLETION_STORAGE_HPP_

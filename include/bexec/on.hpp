@@ -15,6 +15,7 @@
 
 #include <bexec/completion_signatures.hpp>
 #include <bexec/concepts.hpp>
+#include <bexec/detail/completion_storage.hpp>
 #include <bexec/detail/config.hpp>
 #include <bexec/detail/manual_lifetime.hpp>
 #include <bexec/detail/type_traits.hpp>
@@ -396,50 +397,18 @@ class on_sender {
 
     template <class... Args>
     void store_value(Args&&... args) noexcept {
-      using tuple_type = detail::decayed_tuple<Args...>;
-      // The completion wrapper moves the tuple after construction.
-      constexpr bool nothrow =
-          std::is_nothrow_constructible_v<tuple_type, Args...> &&
-          std::is_nothrow_move_constructible_v<tuple_type>;
-      store_and_return([&]() noexcept(nothrow) {
-        stored_.emplace(
-            std::in_place_type<detail::value_completion<tuple_type>>,
-            tuple_type{std::forward<Args>(args)...});
-      });
+      detail::emplace_value_completion(stored_, std::forward<Args>(args)...);
+      start_final();
     }
 
     template <class Error>
     void store_error(Error&& error) noexcept {
-      using error_type = std::decay_t<Error>;
-      constexpr bool nothrow =
-          std::is_nothrow_constructible_v<error_type, Error> &&
-          std::is_nothrow_move_constructible_v<error_type>;
-      store_and_return([&]() noexcept(nothrow) {
-        stored_.emplace(
-            std::in_place_type<detail::error_completion<error_type>>,
-            std::forward<Error>(error));
-      });
+      detail::emplace_error_completion(stored_, std::forward<Error>(error));
+      start_final();
     }
 
     void store_stopped() noexcept {
       stored_.emplace(std::in_place_type<detail::stopped_completion>);
-      start_final();
-    }
-
-    template <class Store>
-    void store_and_return(Store store) noexcept {
-      if constexpr (noexcept(store())) {
-        store();
-      } else {
-        try {
-          store();
-        } catch (...) {
-          // Return scheduling still applies if materializing the payload fails.
-          stored_.emplace(
-              std::in_place_type<detail::error_completion<std::exception_ptr>>,
-              std::current_exception());
-        }
-      }
       start_final();
     }
 

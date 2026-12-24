@@ -19,6 +19,7 @@
 
 #include <atomic>
 #include <bexec/completion_signatures.hpp>
+#include <bexec/detail/completion_storage.hpp>
 #include <bexec/detail/config.hpp>
 #include <bexec/detail/manual_lifetime.hpp>
 #include <bexec/detail/type_traits.hpp>
@@ -144,30 +145,13 @@ class repeat_until_operation {
 
   template <class... Args>
   void child_value(std::uint64_t child_epoch, Args&&... args) noexcept {
-    if constexpr (std::is_nothrow_constructible_v<decayed_tuple<Args...>,
-                                                  Args...>) {
-      store_value(std::forward<Args>(args)...);
-    } else {
-      try {
-        store_value(std::forward<Args>(args)...);
-      } catch (...) {
-        store_exception(std::current_exception());
-      }
-    }
+    emplace_value_completion(stored_, std::forward<Args>(args)...);
     finish_child(child_epoch);
   }
 
   template <class Error>
   void child_error(std::uint64_t child_epoch, Error&& error) noexcept {
-    if constexpr (std::is_nothrow_constructible_v<std::decay_t<Error>, Error>) {
-      store_error(std::forward<Error>(error));
-    } else {
-      try {
-        store_error(std::forward<Error>(error));
-      } catch (...) {
-        store_exception(std::current_exception());
-      }
-    }
+    emplace_error_completion(stored_, std::forward<Error>(error));
     finish_child(child_epoch);
   }
 
@@ -177,25 +161,6 @@ class repeat_until_operation {
   }
 
  private:
-  template <class... Args>
-  void store_value(Args&&... args) {
-    using tuple_type = decayed_tuple<Args...>;
-    stored_.emplace(std::in_place_type<value_completion<tuple_type>>,
-                    tuple_type{std::forward<Args>(args)...});
-  }
-
-  template <class Error>
-  void store_error(Error&& error) {
-    using error_type = std::decay_t<Error>;
-    stored_.emplace(std::in_place_type<error_completion<error_type>>,
-                    std::forward<Error>(error));
-  }
-
-  void store_exception(std::exception_ptr error) noexcept {
-    stored_.emplace(std::in_place_type<error_completion<std::exception_ptr>>,
-                    std::move(error));
-  }
-
   // Each iteration has two arrivals: start() returning and the child
   // publishing stored_. The first advances the epoch and must leave without
   // touching the operation again. The second acquires the first's writes

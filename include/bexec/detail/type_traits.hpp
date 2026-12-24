@@ -578,14 +578,21 @@ inline constexpr bool all_completion_args_nothrow_store_v =
 
 template <class Tuple>
 struct value_completion {
-  explicit value_completion(Tuple tuple) : values(std::move(tuple)) {}
+  template <class... Args>
+    requires std::constructible_from<Tuple, Args...>
+  explicit value_completion(Args&&... args) noexcept(
+      std::is_nothrow_constructible_v<Tuple, Args...>)
+      : values(std::forward<Args>(args)...) {}
   Tuple values;
 };
 
 template <class Error>
 struct error_completion {
-  explicit error_completion(Error error_value)
-      : error(std::move(error_value)) {}
+  template <class Arg>
+    requires std::constructible_from<Error, Arg>
+  explicit error_completion(Arg&& arg) noexcept(
+      std::is_nothrow_constructible_v<Error, Arg>)
+      : error(std::forward<Arg>(arg)) {}
   Error error;
 };
 

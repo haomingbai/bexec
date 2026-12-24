@@ -14,6 +14,7 @@
 #include <exception>
 #include <stdexcept>
 #include <tuple>
+#include <utility>
 #include <variant>
 
 #include "test_support.hpp"
@@ -36,6 +37,36 @@ TEST(basic, sync_wait_value_error_and_stopped) {
     caught = error == 42;
   }
   EXPECT_TRUE(caught);
+}
+
+namespace {
+struct borrowed_throwing_error {
+  using completion_signatures =
+      bexec::completion_signatures<bexec::set_value_t(),
+                                   bexec::set_error_t(const throwing_value&)>;
+
+  template <class Receiver>
+  struct operation {
+    Receiver receiver;
+    void start() noexcept {
+      const throwing_value error;
+      bexec::set_error(std::move(receiver), error);
+    }
+  };
+
+  template <class Receiver>
+  auto connect(Receiver receiver) const noexcept {
+    return operation<Receiver>{std::move(receiver)};
+  }
+};
+}  // namespace
+
+TEST(basic, sync_wait_rethrows_failure_to_store_a_borrowed_error) {
+  EXPECT_THROW((void)bexec::this_thread::sync_wait(borrowed_throwing_error{}),
+               std::runtime_error);
+  EXPECT_THROW((void)bexec::this_thread::sync_wait_with_variant(
+                   borrowed_throwing_error{}),
+               std::runtime_error);
 }
 
 TEST(basic, sync_wait_error_construction_and_rethrow) {

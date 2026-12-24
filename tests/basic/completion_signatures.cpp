@@ -152,6 +152,17 @@ TEST(basic, adaptor_constraints_respect_move_only_functions) {
   check(bexec::let_value);
 }
 
+TEST(basic, piping_a_named_closure_only_copies_its_callable) {
+  struct callback : borrowed_payload {
+    auto operator()(int n) const noexcept { return bexec::just(n); }
+  };
+  const callback fn;
+  const auto transform = bexec::then(fn);
+  const auto chain = bexec::let_value(fn);
+  EXPECT_NO_THROW((void)(bexec::just(1) | transform));
+  EXPECT_NO_THROW((void)(bexec::just(1) | chain));
+}
+
 TEST(basic, adaptor_constraints_follow_the_receiver_environment) {
   using transformed = decltype(bexec::then(env_dependent_sender{}, [] {}));
   using chained = decltype(bexec::let_value(env_dependent_sender{},

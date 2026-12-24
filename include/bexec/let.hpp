@@ -75,8 +75,7 @@ class let_sender {
   template <class Self, class Env>
   [[nodiscard]] static consteval auto get_completion_signatures() {
     using upstream = detail::adaptor_upstream_t<Self, Sender>;
-    return detail::let_completion_signatures_for_env_t<Tag, Fn, upstream,
-                                                       Env>{};
+    return detail::let_completion_signatures_t<Tag, Fn, upstream, Env>{};
   }
 
   template <class SenderArg, class FnArg>
@@ -87,14 +86,18 @@ class let_sender {
         fn_(std::forward<FnArg>(fn)) {}
 
   template <class Receiver>
-  auto connect(Receiver receiver) && {
+  auto connect(Receiver receiver) && noexcept(
+      noexcept(detail::let_operation<Tag, Sender, Fn, Receiver>{
+          std::move(sender_), std::move(fn_), std::move(receiver)})) {
     return detail::let_operation<Tag, Sender, Fn, Receiver>{
         std::move(sender_), std::move(fn_), std::move(receiver)};
   }
 
   template <class Receiver>
     requires std::copy_constructible<Sender> && std::copy_constructible<Fn>
-  auto connect(Receiver receiver) const& {
+  auto connect(Receiver receiver) const& noexcept(
+      noexcept(detail::let_operation<Tag, const Sender&, Fn, Receiver>{
+          sender_, fn_, std::move(receiver)})) {
     return detail::let_operation<Tag, const Sender&, Fn, Receiver>{
         sender_, fn_, std::move(receiver)};
   }

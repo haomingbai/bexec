@@ -258,31 +258,7 @@ class associated_sender {
   template <class Receiver>
   class operation {
    private:
-    class child_receiver {
-     public:
-      explicit child_receiver(Receiver& receiver) noexcept
-          : receiver_(&receiver) {}
-
-      [[nodiscard]] auto get_env() const noexcept {
-        return bexec::get_env(*receiver_);
-      }
-
-      template <class... Args>
-      void set_value(Args&&... args) noexcept {
-        bexec::set_value(std::move(*receiver_), std::forward<Args>(args)...);
-      }
-
-      template <class Error>
-      void set_error(Error&& error) noexcept {
-        bexec::set_error(std::move(*receiver_), std::forward<Error>(error));
-      }
-
-      void set_stopped() noexcept { bexec::set_stopped(std::move(*receiver_)); }
-
-     private:
-      Receiver* receiver_;
-    };
-
+    using child_receiver = receiver_ref<Receiver>;
     using child_operation_type = decltype(bexec::connect(
         std::declval<wrapped_sender_type>(), std::declval<child_receiver>()));
 

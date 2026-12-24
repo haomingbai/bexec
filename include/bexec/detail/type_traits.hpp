@@ -182,116 +182,6 @@ template <class Fn, class Sender>
 using then_completion_signatures_t =
     completion_adaptor_completion_signatures_t<set_value_t, Fn, Sender>;
 
-template <class Tag, class Fn, class Signature>
-struct let_signature {
-  using type = type_list<Signature>;
-};
-
-template <class Fn, class... Args>
-struct let_signature<set_value_t, Fn, set_value_t(Args...)> {
-  using sender_type = std::invoke_result_t<Fn&, Args...>;
-  using type = completion_signatures_to_type_list_t<
-      sender_completion_signatures_t<sender_type>>;
-};
-
-template <class Fn, class Error>
-struct let_signature<set_error_t, Fn, set_error_t(Error)> {
-  using sender_type = std::invoke_result_t<Fn&, Error>;
-  using type = completion_signatures_to_type_list_t<
-      sender_completion_signatures_t<sender_type>>;
-};
-
-template <class Fn>
-struct let_signature<set_stopped_t, Fn, set_stopped_t()> {
-  using sender_type = std::invoke_result_t<Fn&>;
-  using type = completion_signatures_to_type_list_t<
-      sender_completion_signatures_t<sender_type>>;
-};
-
-template <class Tag, class Fn, class Signature>
-struct let_invoke_nothrow : std::true_type {};
-
-template <class Fn, class... Args>
-struct let_invoke_nothrow<set_value_t, Fn, set_value_t(Args...)>
-    : std::is_nothrow_invocable<Fn&, Args...> {};
-
-template <class Fn, class Error>
-struct let_invoke_nothrow<set_error_t, Fn, set_error_t(Error)>
-    : std::is_nothrow_invocable<Fn&, Error> {};
-
-template <class Fn>
-struct let_invoke_nothrow<set_stopped_t, Fn, set_stopped_t()>
-    : std::is_nothrow_invocable<Fn&> {};
-
-template <class Tag, class Fn, class Completions>
-struct let_completion_signatures;
-
-template <class Tag, class Fn, class... Signatures>
-struct let_completion_signatures<Tag, Fn,
-                                 completion_signatures<Signatures...>> {
-  using transformed =
-      concat_type_lists_t<typename let_signature<Tag, Fn, Signatures>::type...>;
-  // Only the fn invocation can throw inside let: a nothrow fn means the child
-  // sender's completions pass through unchanged and no exception_ptr is added.
-  static constexpr bool fn_nothrow =
-      (let_invoke_nothrow<Tag, Fn, Signatures>::value && ...);
-  using with_exception = unique_type_list_t<concat_type_lists_t<
-      transformed,
-      maybe_type_list_t<!fn_nothrow, set_error_t(std::exception_ptr)>>>;
-  using type = completion_signatures_from_type_list_t<with_exception>;
-};
-
-template <class Tag, class Fn, class Sender>
-using let_completion_signatures_t = typename let_completion_signatures<
-    Tag, Fn, sender_completion_signatures_t<Sender>>::type;
-
-template <class Tag, class Fn, class Env, class Signature>
-struct let_signature_for_env {
-  using type = type_list<Signature>;
-};
-
-template <class Fn, class Env, class... Args>
-struct let_signature_for_env<set_value_t, Fn, Env, set_value_t(Args...)> {
-  using sender_type = std::invoke_result_t<Fn&, Args...>;
-  using type = completion_signatures_to_type_list_t<
-      sender_completion_signatures_t<sender_type, Env>>;
-};
-
-template <class Fn, class Env, class Error>
-struct let_signature_for_env<set_error_t, Fn, Env, set_error_t(Error)> {
-  using sender_type = std::invoke_result_t<Fn&, Error>;
-  using type = completion_signatures_to_type_list_t<
-      sender_completion_signatures_t<sender_type, Env>>;
-};
-
-template <class Fn, class Env>
-struct let_signature_for_env<set_stopped_t, Fn, Env, set_stopped_t()> {
-  using sender_type = std::invoke_result_t<Fn&>;
-  using type = completion_signatures_to_type_list_t<
-      sender_completion_signatures_t<sender_type, Env>>;
-};
-
-template <class Tag, class Fn, class Env, class Completions>
-struct let_completion_signatures_for_env;
-
-template <class Tag, class Fn, class Env, class... Signatures>
-struct let_completion_signatures_for_env<Tag, Fn, Env,
-                                         completion_signatures<Signatures...>> {
-  using transformed = concat_type_lists_t<
-      typename let_signature_for_env<Tag, Fn, Env, Signatures>::type...>;
-  static constexpr bool fn_nothrow =
-      (let_invoke_nothrow<Tag, Fn, Signatures>::value && ...);
-  using with_exception = unique_type_list_t<concat_type_lists_t<
-      transformed,
-      maybe_type_list_t<!fn_nothrow, set_error_t(std::exception_ptr)>>>;
-  using type = completion_signatures_from_type_list_t<with_exception>;
-};
-
-template <class Tag, class Fn, class Sender, class Env>
-using let_completion_signatures_for_env_t =
-    typename let_completion_signatures_for_env<
-        Tag, Fn, Env, sender_completion_signatures_t<Sender, Env>>::type;
-
 // An error may be borrowed for the duration of set_error. Storage must own
 // the payload and coalesce references to the same object type.
 template <class Sender, class... Env>
@@ -657,8 +547,8 @@ template <class Sender, class... Env>
 struct into_variant_completion_signatures {
   using value_variant = into_variant_value_variant_t<Sender, Env...>;
   using values = into_variant_value_signature_list_t<Sender, Env...>;
-  static constexpr bool values_nothrow =
-      all_values_nothrow_store_v<sender_completion_signatures_t<Sender, Env...>>;
+  static constexpr bool values_nothrow = all_values_nothrow_store_v<
+      sender_completion_signatures_t<Sender, Env...>>;
   using errors = set_error_signatures_from_type_list_t<
       unique_type_list_t<concat_type_lists_t<
           sender_error_types_t<Sender, Env...>,

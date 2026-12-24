@@ -20,6 +20,7 @@
 #include <bexec/completion_signatures.hpp>
 #include <bexec/env.hpp>
 #include <concepts>
+#include <memory>
 #include <type_traits>
 #include <utility>
 
@@ -112,6 +113,34 @@ namespace detail {
 
 template <class Receiver>
 using receiver_env_t = decltype(bexec::get_env(std::declval<Receiver&>()));
+
+// A child can forward a completion without moving its parent's receiver
+// during connect. The parent must keep the receiver at a stable address.
+template <class Receiver>
+class receiver_ref {
+ public:
+  explicit receiver_ref(Receiver& receiver) noexcept
+      : receiver_(std::addressof(receiver)) {}
+
+  [[nodiscard]] auto get_env() const noexcept {
+    return bexec::get_env(*receiver_);
+  }
+
+  template <class... Args>
+  void set_value(Args&&... args) noexcept {
+    bexec::set_value(std::move(*receiver_), std::forward<Args>(args)...);
+  }
+
+  template <class Error>
+  void set_error(Error&& error) noexcept {
+    bexec::set_error(std::move(*receiver_), std::forward<Error>(error));
+  }
+
+  void set_stopped() noexcept { bexec::set_stopped(std::move(*receiver_)); }
+
+ private:
+  Receiver* receiver_;
+};
 
 template <class Receiver, class Signature>
 struct valid_completion_for : std::false_type {};

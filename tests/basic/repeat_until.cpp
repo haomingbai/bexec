@@ -13,6 +13,7 @@
  */
 
 #include <bexec/just.hpp>
+#include <bexec/let.hpp>
 #include <bexec/operation_state.hpp>
 #include <bexec/repeat_until.hpp>
 #include <bexec/run_loop.hpp>
@@ -66,6 +67,29 @@ static_assert(
 static_assert(!std::invocable<bexec::repeat_until_t, int, repeat_predicate>);
 
 namespace {
+// A virtual delivery method can be emitted even for the connection used
+// only to inspect the exception specification of a child sender.
+struct virtual_child {
+  using completion_signatures =
+      bexec::completion_signatures<bexec::set_value_t(int)>;
+
+  template <class Receiver>
+  struct operation {
+    explicit operation(Receiver out) noexcept : receiver(std::move(out)) {}
+    virtual ~operation() = default;
+    virtual void start() noexcept {
+      (void)bexec::get_env(receiver);
+      bexec::set_value(std::move(receiver), 42);
+    }
+    Receiver receiver;
+  };
+
+  template <class Receiver>
+  auto connect(Receiver out) const noexcept {
+    return operation<Receiver>{std::move(out)};
+  }
+};
+
 struct reference_child {
   using completion_signatures =
       bexec::completion_signatures<bexec::set_value_t(int)>;
@@ -81,6 +105,30 @@ struct reference_child {
   }
 };
 }  // namespace
+
+TEST(basic, virtual_children_support_environment_sensitive_setup_queries) {
+  struct env {
+    explicit env(int) {}
+  };
+  struct result {
+    unsigned& calls;
+    env get_env() const noexcept { return env{1}; }
+    void set_value(int n) noexcept {
+      EXPECT_EQ(n, 42);
+      ++calls;
+    }
+    void set_stopped() noexcept { ADD_FAILURE(); }
+  };
+  auto make = []() noexcept { return virtual_child{}; };
+  unsigned calls = 0;
+  auto direct =
+      bexec::connect(bexec::let_value(bexec::just(), make), result{calls});
+  bexec::start(direct);
+  auto loop = bexec::repeat_until(make, []() noexcept { return true; });
+  auto repeated = bexec::connect(std::move(loop), result{calls});
+  bexec::start(repeated);
+  EXPECT_EQ(calls, 2u);
+}
 
 TEST(basic, repeat_until_connects_the_factory_result_as_returned) {
   reference_child child;

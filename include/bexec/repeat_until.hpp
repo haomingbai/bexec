@@ -21,6 +21,7 @@
 #include <bexec/detail/repeat_until.hpp>
 #include <bexec/detail/type_traits.hpp>
 #include <bexec/receiver.hpp>
+#include <bexec/sender.hpp>
 #include <concepts>
 #include <functional>
 #include <type_traits>
@@ -82,6 +83,15 @@ class repeat_until_sender {
  */
 struct repeat_until_t {
   template <class Factory, class Predicate>
+    requires std::constructible_from<std::decay_t<Factory>, Factory> &&
+             std::constructible_from<std::decay_t<Predicate>, Predicate> &&
+             std::move_constructible<std::decay_t<Factory>> &&
+             std::move_constructible<std::decay_t<Predicate>> &&
+             requires(std::decay_t<Factory>& make,
+                      std::decay_t<Predicate>& done) {
+               { std::invoke(make) } -> sender;
+               static_cast<bool>(std::invoke(done));
+             }
   [[nodiscard]] auto operator()(Factory&& factory,
                                 Predicate&& predicate) const {
     return repeat_until_sender<std::decay_t<Factory>, std::decay_t<Predicate>>{

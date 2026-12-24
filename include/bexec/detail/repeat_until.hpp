@@ -30,6 +30,7 @@
 #include <cassert>
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <optional>
 #include <tuple>
 #include <type_traits>
@@ -52,7 +53,7 @@ struct repeat_until_traits {
   static constexpr bool values_nothrow =
       all_values_nothrow_store_v<child_completions>;
   static constexpr bool predicate_nothrow =
-      std::is_nothrow_invocable_v<Predicate&>;
+      noexcept(static_cast<bool>(std::invoke(std::declval<Predicate&>())));
   static constexpr bool factory_nothrow = std::is_nothrow_invocable_v<Factory&>;
   static constexpr bool need_exception_ptr = !(
       errors_nothrow && values_nothrow && predicate_nothrow && factory_nothrow);
@@ -193,24 +194,21 @@ class repeat_until_operation {
 
   template <class Tuple>
   bool process_one(value_completion<Tuple>& completion) noexcept {
-    if constexpr (std::is_nothrow_invocable_v<Predicate&>) {
-      if (predicate_()) {
-        complete_value(std::move(completion.values));
-        return false;
-      }
-      return true;
+    const auto done = [this]() noexcept(traits::predicate_nothrow) {
+      return static_cast<bool>(std::invoke(predicate_));
+    };
+    if constexpr (traits::predicate_nothrow) {
+      if (!done()) return true;
     } else {
       try {
-        if (predicate_()) {
-          complete_value(std::move(completion.values));
-          return false;
-        }
-        return true;
+        if (!done()) return true;
       } catch (...) {
         bexec::set_error(std::move(receiver_), std::current_exception());
         return false;
       }
     }
+    complete_value(std::move(completion.values));
+    return false;
   }
 
   template <class Error>
@@ -236,8 +234,7 @@ class repeat_until_operation {
 
   bool connect_child(std::uint64_t child_epoch) noexcept {
     auto make_operation = [this, child_epoch] {
-      auto sender = factory_();
-      return bexec::connect(std::move(sender),
+      return bexec::connect(std::invoke(factory_),
                             child_receiver_type{*this, child_epoch});
     };
     if constexpr (traits::factory_nothrow &&

@@ -25,19 +25,20 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <variant>
 
 #include "test_support.hpp"
 
 namespace bexec_tests {
 
-// Type-level extraction: a noexcept let fn omits set_error(std::exception_ptr).
+// A nonthrowing factory and child connection need no exception channel.
 using nothrow_let =
     decltype(bexec::just(1) |
              bexec::let_value([](int v) noexcept { return bexec::just(v); }));
 static_assert(
     bexec::completion_signatures_of_t<nothrow_let>::template count_of<
         bexec::set_error_t>() == 0,
-    "noexcept let_value fn must not declare set_error(exception_ptr)");
+    "nonthrowing let_value setup must not declare set_error(exception_ptr)");
 using throwing_let = decltype(bexec::just(1) | bexec::let_value([](int) {
                                 return bexec::just(2);
                               }));
@@ -82,6 +83,65 @@ class non_movable_value_sender {
 };
 
 }  // namespace
+
+TEST(basic, let_declares_child_setup_errors_for_nothrow_factories) {
+  auto fail = [](auto...) noexcept {
+    return throwing_schedule_scheduler::sender{};
+  };
+  auto check = []<class Work>(Work work) {
+    using errors = bexec::error_types_of_t<Work>;
+    static_assert(std::same_as<errors, std::variant<std::exception_ptr>>);
+    static_assert(bexec::completion_signatures_of_t<Work>::template count_of<
+                      bexec::set_error_t>() == 1);
+    any_receiver out;
+    auto op = bexec::connect(std::move(work), out);
+    bexec::start(op);
+    ASSERT_EQ(out.state->signal, signal_kind::error);
+    ASSERT_TRUE(out.state->exception);
+    EXPECT_THROW(std::rethrow_exception(out.state->exception),
+                 std::runtime_error);
+  };
+  check(bexec::just(1, 2) | bexec::let_value(fail));
+  check(bexec::just_error(1) | bexec::let_error(fail));
+  check(bexec::just_stopped() | bexec::let_stopped(fail));
+}
+
+namespace {
+struct env_connect_sender {
+  using completion_signatures =
+      bexec::completion_signatures<bexec::set_value_t()>;
+  template <class Receiver>
+  auto connect(Receiver r) const
+      noexcept(std::same_as<decltype(bexec::get_env(r)), bexec::empty_env>) {
+    if constexpr (!std::same_as<decltype(bexec::get_env(r)),
+                                bexec::empty_env>) {
+      throw std::runtime_error("env connect");
+    }
+    return bexec::connect(bexec::just(), std::move(r));
+  }
+};
+}  // namespace
+
+TEST(basic, let_checks_child_setup_in_the_receiver_environment) {
+  auto work = bexec::let_value(bexec::just(),
+                               []() noexcept { return env_connect_sender{}; });
+  struct only_value {
+    void set_value() noexcept {}
+  };
+  static_assert(noexcept(bexec::connect(std::move(work), only_value{})));
+  static_assert(noexcept(bexec::connect(std::as_const(work), only_value{})));
+  auto inline_op = bexec::connect(work, only_value{});
+  bexec::start(inline_op);
+  failing_receiver out;
+  using env = decltype(out.get_env());
+  static_assert(std::same_as<bexec::error_types_of_t<decltype(work), env>,
+                             std::variant<std::exception_ptr>>);
+  auto op = bexec::connect(std::move(work), out);
+  bexec::start(op);
+  ASSERT_TRUE(out.state->exception);
+  EXPECT_THROW(std::rethrow_exception(out.state->exception),
+               std::runtime_error);
+}
 
 TEST(basic, let_replacement_paths) {
   {

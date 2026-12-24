@@ -182,6 +182,14 @@ move. This also applies to errors that depend on the environment, such as a
 future failing to register a stop callback.
 The loop also checks cancellation before each iteration.
 
-If the child's `connect` throws, the loop can report that exception through
-any declared `std::exception_ptr` channel, including one supplied by the child.
-Without that channel, the connection must succeed without throwing.
+Constructing the sender and connecting the outer loop only store the
+factory, predicate and receiver. Their constructors determine whether these
+steps are `noexcept`. Connecting a const loop copies the factory and predicate
+directly into the operation.
+
+Each iteration creates and connects its child after `start()`. A potentially
+throwing child connection adds `set_error(std::exception_ptr)` even when
+the factory itself is `noexcept`. The loop reuses that channel if the child
+already declares it. Metadata uses the downstream environment. A child
+whose actual receiver makes `connect` potentially throwing must have an
+exception channel in that environment, or compilation fails.

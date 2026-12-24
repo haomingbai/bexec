@@ -38,6 +38,45 @@ static_assert(!std::invocable<bexec::starts_on_t, data_scheduler,
 static_assert(
     !std::invocable<bexec::on_t, data_scheduler, decltype(bexec::just())>);
 
+// The factory accepts this scheduler. The actual environment gives its
+// schedule sender a data payload, which a scheduling step cannot consume.
+struct env_data_scheduler {
+  struct sender {
+    using completion_signatures =
+        bexec::completion_signatures<bexec::set_value_t()>;
+    template <class Self, class Env>
+    static consteval auto get_completion_signatures() {
+      if constexpr (requires(const Env& env) { bexec::get_scheduler(env); }) {
+        return bexec::completion_signatures<bexec::set_value_t(int)>{};
+      } else {
+        return completion_signatures{};
+      }
+    }
+    template <class R>
+    auto connect(R r) const noexcept {
+      if constexpr (requires { bexec::get_scheduler(bexec::get_env(r)); }) {
+        return bexec::connect(bexec::just(1), std::move(r));
+      } else {
+        return bexec::connect(bexec::just(), std::move(r));
+      }
+    }
+  };
+  auto schedule() const noexcept { return sender{}; }
+  bool operator==(const env_data_scheduler&) const = default;
+};
+
+struct with_scheduler : any_receiver {
+  auto get_env() const noexcept {
+    return bexec::env_with_scheduler{status_scheduler{}};
+  }
+};
+
+using starts = decltype(bexec::starts_on(env_data_scheduler{}, bexec::just()));
+using round_trip = decltype(bexec::on(env_data_scheduler{}, bexec::just()));
+static_assert(std::invocable<bexec::connect_t, starts, any_receiver>);
+static_assert(!std::invocable<bexec::connect_t, starts, with_scheduler>);
+static_assert(!std::invocable<bexec::connect_t, round_trip, with_scheduler>);
+
 struct failed_return_scheduler {
   auto schedule() const noexcept { return bexec::just_error(17); }
   bool operator==(const failed_return_scheduler&) const = default;

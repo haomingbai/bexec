@@ -31,14 +31,6 @@
 
 namespace bexec::detail {
 
-template <class Scheduler>
-using scope_schedule_sender_for_t =
-    remove_cvref_t<decltype(bexec::schedule(std::declval<Scheduler&>()))>;
-
-template <class Receiver>
-using scope_receiver_scheduler_t = remove_cvref_t<decltype(bexec::get_scheduler(
-    bexec::get_env(std::declval<Receiver&>())))>;
-
 struct scope_join_waiter {
   scope_join_waiter* next{nullptr};
   virtual void complete_deferred() noexcept = 0;

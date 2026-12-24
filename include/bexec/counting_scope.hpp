@@ -19,6 +19,7 @@
 #include <bexec/detail/config.hpp>
 #include <bexec/detail/counting_scope.hpp>
 #include <bexec/detail/manual_lifetime.hpp>
+#include <bexec/detail/schedule.hpp>
 #include <bexec/detail/type_traits.hpp>
 #include <bexec/env.hpp>
 #include <bexec/operation_state.hpp>
@@ -290,45 +291,24 @@ class simple_counting_scope::join_sender {
   using completion_signatures = bexec::completion_signatures<
       set_value_t(), set_error_t(std::exception_ptr), set_stopped_t()>;
 
+  template <class Self, class Env>
+  [[nodiscard]] static consteval auto get_completion_signatures() {
+    using signals = detail::concat_type_lists_t<
+        detail::completion_signatures_to_type_list_t<completion_signatures>,
+        typename detail::return_schedule_errors<Env>::type>;
+    return detail::completion_signatures_from_type_list_t<
+        detail::unique_type_list_t<signals>>{};
+  }
+
   explicit join_sender(simple_counting_scope& scope) noexcept
       : scope_(&scope) {}
 
   template <class Receiver>
   class operation final : private detail::scope_join_waiter {
    public:
-    template <class Operation>
-    class final_receiver {
-     public:
-      explicit final_receiver(Operation& operation) noexcept
-          : operation_(&operation) {}
-
-      [[nodiscard]] auto get_env() const
-          noexcept(noexcept(bexec::get_env(operation_->receiver()))) {
-        return bexec::get_env(operation_->receiver());
-      }
-
-      void set_value() noexcept {
-        bexec::set_value(std::move(operation_->receiver_));
-      }
-
-      template <class Error>
-      void set_error(Error&& error) noexcept {
-        bexec::set_error(std::move(operation_->receiver_),
-                         std::forward<Error>(error));
-      }
-
-      void set_stopped() noexcept {
-        bexec::set_stopped(std::move(operation_->receiver_));
-      }
-
-     private:
-      Operation* operation_;
-    };
-
-    using scheduler_type = detail::scope_receiver_scheduler_t<Receiver>;
-    using schedule_sender_type =
-        detail::scope_schedule_sender_for_t<scheduler_type>;
-    using final_receiver_type = final_receiver<operation>;
+    using scheduler_type = detail::receiver_scheduler_t<Receiver>;
+    using schedule_sender_type = detail::schedule_sender_for_t<scheduler_type>;
+    using final_receiver_type = detail::schedule_receiver<operation, Receiver>;
     using final_operation_type =
         decltype(bexec::connect(std::declval<schedule_sender_type>(),
                                 std::declval<final_receiver_type>()));
@@ -344,34 +324,16 @@ class simple_counting_scope::join_sender {
     operation& operator=(operation&&) = delete;
 
     void start() noexcept {
-      if (scope_->start_join(*this)) {
-        bexec::set_value(std::move(receiver_));
-      }
+      if (scope_->start_join(*this)) schedule_value();
     }
 
     [[nodiscard]] Receiver& receiver() noexcept { return receiver_; }
+    void schedule_value() noexcept { bexec::set_value(std::move(receiver_)); }
 
    private:
     void complete_deferred() noexcept override {
-      if constexpr (noexcept(
-                        bexec::connect(std::declval<schedule_sender_type>(),
-                                       std::declval<final_receiver_type>()))) {
-        final_operation_.emplace_from([this]() -> final_operation_type {
-          return bexec::connect(bexec::schedule(scheduler_),
-                                final_receiver_type{*this});
-        });
-        bexec::start(*final_operation_);
-      } else {
-        try {
-          final_operation_.emplace_from([this]() -> final_operation_type {
-            return bexec::connect(bexec::schedule(scheduler_),
-                                  final_receiver_type{*this});
-          });
-          bexec::start(*final_operation_);
-        } catch (...) {
-          bexec::set_error(std::move(receiver_), std::current_exception());
-        }
-      }
+      detail::start_schedule(final_operation_, final_receiver_type{*this},
+                             scheduler_);
     }
 
     simple_counting_scope* scope_;
@@ -381,9 +343,7 @@ class simple_counting_scope::join_sender {
   };
 
   template <class Receiver>
-    requires requires(Receiver& receiver) {
-      bexec::get_scheduler(bexec::get_env(receiver));
-    }
+    requires detail::has_return_scheduler<Receiver>
   auto connect(Receiver receiver) const {
     return operation<Receiver>{*scope_, std::move(receiver)};
   }

@@ -18,6 +18,7 @@
 #include <bexec/detail/completion_storage.hpp>
 #include <bexec/detail/config.hpp>
 #include <bexec/detail/manual_lifetime.hpp>
+#include <bexec/detail/schedule.hpp>
 #include <bexec/detail/type_traits.hpp>
 #include <bexec/env.hpp>
 #include <bexec/operation_state.hpp>
@@ -38,44 +39,6 @@ class starts_on_sender;
 
 namespace detail {
 
-template <class Scheduler>
-using schedule_sender_for_t =
-    remove_cvref_t<decltype(bexec::schedule(std::declval<Scheduler&>()))>;
-
-// Each step uses a small receiver pointing back to its parent operation.
-// Keep a copy for setup failure: the sender may move its receiver before
-// connect() throws. The step's own set_error decides where to deliver it.
-template <class Operation, class StepReceiver, class MakeSender>
-void connect_and_start(manual_lifetime<Operation>& slot, StepReceiver out,
-                       MakeSender make_sender) noexcept {
-  auto connect = [&]() -> Operation {
-    return bexec::connect(make_sender(), StepReceiver{out});
-  };
-  if constexpr (noexcept(bexec::connect(make_sender(), StepReceiver{out}))) {
-    slot.emplace_from(connect);
-  } else {
-    try {
-      slot.emplace_from(connect);
-    } catch (...) {
-      bexec::set_error(std::move(out), std::current_exception());
-      return;
-    }
-  }
-  // start() is noexcept and may synchronously destroy the parent.
-  bexec::start(*slot);
-}
-
-// Include creation of the schedule sender in the guarded expression.
-template <class Operation, class StepReceiver, class Scheduler>
-void start_schedule(manual_lifetime<Operation>& slot, StepReceiver out,
-                    Scheduler& scheduler) noexcept {
-  bexec::detail::connect_and_start(
-      slot, out,
-      [&]() noexcept(noexcept(bexec::schedule(scheduler))) -> decltype(auto) {
-        return bexec::schedule(scheduler);
-      });
-}
-
 template <class Scheduler, class Env>
 using scheduled_env_t = env_with_scheduler<Scheduler, remove_cvref_t<Env>>;
 
@@ -87,8 +50,7 @@ struct starts_on_completion_signatures {
   using child =
       sender_completion_signatures_t<Sender,
                                      scheduled_env_t<Scheduler, Env>...>;
-  using schedule_errors = set_error_signatures_from_type_list_t<
-      sender_error_types_t<schedule_sender, Env...>>;
+  using schedule_errors = schedule_errors_t<schedule_sender, Env...>;
   using schedule_stopped =
       maybe_type_list_t<sender_sends_stopped_v<schedule_sender, Env...>,
                         set_stopped_t()>;
@@ -101,32 +63,6 @@ struct starts_on_completion_signatures {
 template <class Scheduler, class Sender, class... Env>
 using starts_on_completion_signatures_t =
     typename starts_on_completion_signatures<Scheduler, Sender, Env...>::type;
-
-template <class Operation, class Receiver>
-class starts_on_schedule_receiver {
- public:
-  using env_type = receiver_env_t<Receiver>;
-
-  explicit starts_on_schedule_receiver(Operation& operation)
-      : operation_(&operation) {}
-
-  [[nodiscard]] env_type get_env() const
-      noexcept(noexcept(bexec::get_env(std::declval<Receiver&>()))) {
-    return bexec::get_env(operation_->receiver());
-  }
-
-  void set_value() noexcept { operation_->start_child(); }
-
-  template <class Error>
-  void set_error(Error&& error) noexcept {
-    operation_->schedule_error(std::forward<Error>(error));
-  }
-
-  void set_stopped() noexcept { operation_->schedule_stopped(); }
-
- private:
-  Operation* operation_;
-};
 
 template <class Operation, class Receiver, class Scheduler>
 class starts_on_child_receiver {
@@ -161,9 +97,11 @@ class starts_on_child_receiver {
   Operation* operation_;
 };
 
-template <class Receiver>
-using receiver_scheduler_t = remove_cvref_t<decltype(bexec::get_scheduler(
-    bexec::get_env(std::declval<Receiver&>())))>;
+template <class Scheduler, class Receiver>
+concept can_schedule_round_trip =
+    has_return_scheduler<Receiver> &&
+    scheduling_target<Scheduler,
+                      scheduled_env_t<Scheduler, receiver_env_t<Receiver>>>;
 
 template <class Scheduler, class Sender, class... Env>
 struct on_completion_signatures {
@@ -176,6 +114,7 @@ struct on_completion_signatures {
   // downstream call, which can select a different overload.
   using signatures = unique_type_list_t<concat_type_lists_t<
       stored_signature_list_t<source_completions>,
+      typename return_schedule_errors<Env>::type...,
       type_list<set_error_t(std::exception_ptr), set_stopped_t()>>>;
   using type = completion_signatures_from_type_list_t<signatures>;
 };
@@ -212,34 +151,6 @@ class on_child_receiver {
   Operation* operation_;
 };
 
-template <class Operation, class Receiver>
-class on_final_receiver {
- public:
-  using env_type = receiver_env_t<Receiver>;
-
-  explicit on_final_receiver(Operation& operation) : operation_(&operation) {}
-
-  [[nodiscard]] env_type get_env() const
-      noexcept(noexcept(bexec::get_env(std::declval<Receiver&>()))) {
-    return bexec::get_env(operation_->receiver());
-  }
-
-  void set_value() noexcept { operation_->deliver_stored(); }
-
-  template <class Error>
-  void set_error(Error&& error) noexcept {
-    bexec::set_error(std::move(operation_->receiver()),
-                     std::forward<Error>(error));
-  }
-
-  void set_stopped() noexcept {
-    bexec::set_stopped(std::move(operation_->receiver()));
-  }
-
- private:
-  Operation* operation_;
-};
-
 }  // namespace detail
 
 template <class Scheduler, class Sender>
@@ -266,7 +177,7 @@ class starts_on_sender {
     using operation_type = operation;
     using schedule_sender_type = detail::schedule_sender_for_t<Scheduler>;
     using schedule_receiver_type =
-        detail::starts_on_schedule_receiver<operation_type, Receiver>;
+        detail::schedule_receiver<operation_type, Receiver>;
     using schedule_operation_type =
         decltype(bexec::connect(std::declval<schedule_sender_type>(),
                                 std::declval<schedule_receiver_type>()));
@@ -293,19 +204,10 @@ class starts_on_sender {
                              scheduler_);
     }
 
-    void start_child() noexcept {
+    void schedule_value() noexcept {
       detail::connect_and_start(
           child_operation_, child_receiver_type{*this},
           [this]() noexcept -> Sender&& { return std::move(sender_); });
-    }
-
-    template <class Error>
-    void schedule_error(Error&& error) noexcept {
-      bexec::set_error(std::move(receiver_), std::forward<Error>(error));
-    }
-
-    void schedule_stopped() noexcept {
-      bexec::set_stopped(std::move(receiver_));
     }
 
    private:
@@ -317,13 +219,17 @@ class starts_on_sender {
   };
 
   template <class Receiver>
+    requires detail::scheduling_target<Scheduler,
+                                       detail::receiver_env_t<Receiver>>
   auto connect(Receiver receiver) && {
     return operation<Receiver>{std::move(scheduler_), std::move(sender_),
                                std::move(receiver)};
   }
 
   template <class Receiver>
-    requires std::copy_constructible<Sender>
+    requires std::copy_constructible<Sender> &&
+             detail::scheduling_target<Scheduler,
+                                       detail::receiver_env_t<Receiver>>
   auto connect(Receiver receiver) const& {
     return operation<Receiver>{scheduler_, sender_, std::move(receiver)};
   }
@@ -365,7 +271,7 @@ class on_sender {
     using final_schedule_sender_type =
         detail::schedule_sender_for_t<final_scheduler_type>;
     using final_receiver_type =
-        detail::on_final_receiver<operation_type, Receiver>;
+        detail::schedule_receiver<operation_type, Receiver>;
     using final_operation_type =
         decltype(bexec::connect(std::declval<final_schedule_sender_type>(),
                                 std::declval<final_receiver_type>()));
@@ -419,7 +325,7 @@ class on_sender {
                              final_scheduler_);
     }
 
-    void deliver_stored() noexcept {
+    void schedule_value() noexcept {
       std::visit(
           [this](auto& completion) noexcept { this->deliver_one(completion); },
           *stored_);
@@ -455,18 +361,15 @@ class on_sender {
   };
 
   template <class Receiver>
-    requires requires(Receiver& receiver) {
-      bexec::get_scheduler(bexec::get_env(receiver));
-    }
+    requires detail::can_schedule_round_trip<Scheduler, Receiver>
   auto connect(Receiver receiver) && {
     return operation<Receiver>{std::move(scheduler_), std::move(sender_),
                                std::move(receiver)};
   }
 
   template <class Receiver>
-    requires std::copy_constructible<Sender> && requires(Receiver& receiver) {
-      bexec::get_scheduler(bexec::get_env(receiver));
-    }
+    requires std::copy_constructible<Sender> &&
+             detail::can_schedule_round_trip<Scheduler, Receiver>
   auto connect(Receiver receiver) const& {
     return operation<Receiver>{scheduler_, sender_, std::move(receiver)};
   }
@@ -480,7 +383,7 @@ class on_sender {
  * @brief Function object that creates starts_on(scheduler, sender).
  */
 struct starts_on_t {
-  template <scheduler Scheduler, sender Sender>
+  template <detail::scheduling_target Scheduler, sender Sender>
     requires std::constructible_from<detail::remove_cvref_t<Scheduler>,
                                      Scheduler> &&
              std::constructible_from<detail::remove_cvref_t<Sender>, Sender>
@@ -495,7 +398,7 @@ struct starts_on_t {
  * @brief Function object that creates on(scheduler, sender).
  */
 struct on_t {
-  template <scheduler Scheduler, sender Sender>
+  template <detail::scheduling_target Scheduler, sender Sender>
     requires std::constructible_from<detail::remove_cvref_t<Scheduler>,
                                      Scheduler> &&
              std::constructible_from<detail::remove_cvref_t<Sender>, Sender>

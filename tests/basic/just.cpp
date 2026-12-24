@@ -16,11 +16,49 @@
 #include <bexec/operation_state.hpp>
 #include <bexec/sender.hpp>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 #include "test_support.hpp"
 
 namespace bexec_tests {
+
+namespace {
+struct guarded_move {
+  bool* fail;
+  explicit guarded_move(bool& flag) noexcept : fail(&flag) {}
+  guarded_move(const guarded_move&) noexcept = default;
+  guarded_move(guarded_move&& other) : fail(other.fail) {
+    if (*fail) throw std::runtime_error("unexpected move");
+  }
+};
+}  // namespace
+
+TEST(basic, just_factories_construct_directly_from_lvalues) {
+  const borrowed_payload source;
+  EXPECT_NO_THROW((void)bexec::just(source));
+  EXPECT_NO_THROW((void)bexec::just_error(source));
+}
+
+TEST(basic, just_const_connect_only_copies) {
+  bool fail = false;
+  const auto sender = bexec::just(guarded_move{fail});
+  fail = true;
+  any_receiver out;
+  auto op = bexec::connect(sender, out);
+  bexec::start(op);
+  EXPECT_EQ(out.state->signal, signal_kind::value);
+}
+
+TEST(basic, just_error_const_connect_only_copies) {
+  bool fail = false;
+  const auto sender = bexec::just_error(guarded_move{fail});
+  fail = true;
+  any_receiver out;
+  auto op = bexec::connect(sender, out);
+  bexec::start(op);
+  EXPECT_EQ(out.state->signal, signal_kind::error);
+}
 
 TEST(basic, just_completion_paths) {
   {

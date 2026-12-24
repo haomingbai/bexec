@@ -16,6 +16,7 @@
 #include <bexec/operation_state.hpp>
 #include <bexec/sender.hpp>
 #include <bexec/then.hpp>
+#include <concepts>
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -37,6 +38,36 @@ using throwing_then =
 static_assert(bexec::completion_signatures_of_t<
                   throwing_then>::template count_of<bexec::set_error_t>() == 1,
               "throwing fn then must declare set_error(exception_ptr)");
+
+TEST(basic, then_preserves_the_invocation_result_reference) {
+  int value = 41;
+  auto result = [&]() noexcept -> int& { return value; };
+  auto check = [&](auto work) {
+    using signatures = bexec::completion_signatures_of_t<decltype(work)>;
+    EXPECT_TRUE(
+        (std::same_as<signatures,
+                      bexec::completion_signatures<bexec::set_value_t(int&)>>));
+    struct receiver {
+      void set_value(int& n) noexcept { ++n; }
+    };
+    auto op = bexec::connect(std::move(work), receiver{});
+    bexec::start(op);
+  };
+  check(bexec::then(bexec::just(), result));
+  check(bexec::upon_error(bexec::just_error(1),
+                          [&](int) noexcept -> int& { return value; }));
+  check(bexec::upon_stopped(bexec::just_stopped(), result));
+  EXPECT_EQ(value, 44);
+}
+
+TEST(basic, then_connects_the_stored_sender_in_place) {
+  const direct_connect_sender source;
+  auto work = bexec::then(source, [](int n) noexcept { return n; });
+  any_receiver out;
+  auto op = bexec::connect(std::move(work), out);
+  bexec::start(op);
+  EXPECT_EQ(out.state->int_value, 42);
+}
 
 TEST(basic, then_completion_transformations) {
   {

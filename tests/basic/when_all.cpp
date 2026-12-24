@@ -33,6 +33,12 @@
 #include "test_support.hpp"
 
 namespace bexec_tests {
+
+static_assert(!std::invocable<bexec::when_all_with_variant_t,
+                              decltype(bexec::just_stopped())>);
+static_assert(
+    !std::invocable<bexec::when_all_with_variant_t, decltype(bexec::just(1)),
+                    decltype(bexec::just_error(1))>);
 namespace {
 
 struct multi_value_receiver {

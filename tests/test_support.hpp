@@ -209,6 +209,22 @@ struct borrowed_payload {
   borrowed_payload(borrowed_payload&&) { throw std::runtime_error("moved"); }
 };
 
+// Copying into the adaptor is safe. Its rvalue connect has no reason
+// to move the sender before calling our own connect.
+struct direct_connect_sender : borrowed_payload {
+  using completion_signatures =
+      bexec::completion_signatures<bexec::set_value_t(int)>;
+  template <class Receiver>
+  struct operation {
+    Receiver receiver;
+    void start() noexcept { bexec::set_value(std::move(receiver), 42); }
+  };
+  template <class Receiver>
+  auto connect(Receiver receiver) && noexcept {
+    return operation<Receiver>{std::move(receiver)};
+  }
+};
+
 template <class Tag>
 struct borrowed_completion {
   using completion_signatures =

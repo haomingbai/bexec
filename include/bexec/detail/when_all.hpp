@@ -118,12 +118,12 @@ inline constexpr bool when_all_nothrow_for_env_v =
 
 template <class... Senders>
 using when_all_error_list_t = unique_type_list_t<concat_type_lists_t<
-    sender_error_types_t<Senders>...,
+    sender_stored_error_types_t<Senders>...,
     maybe_type_list_t<!when_all_nothrow_v<Senders...>, std::exception_ptr>>>;
 
 template <class Env, class RawEnv, class... Senders>
 using when_all_error_list_for_env_t = unique_type_list_t<concat_type_lists_t<
-    sender_error_types_t<Senders, Env>...,
+    sender_stored_error_types_t<Senders, Env>...,
     maybe_type_list_t<!when_all_nothrow_for_env_v<Env, RawEnv, Senders...>,
                       std::exception_ptr>>>;
 
@@ -182,7 +182,7 @@ using when_all_completion_signatures_for_env_t =
                                                     Senders...>::type;
 
 template <class Receiver, class ErrorVariant, class ValuesTuple,
-          bool SendsValue>
+          class Completions>
 struct when_all_state {
   enum class terminal_kind { none, error, stopped };
   using on_stop_request = when_all_stop_request;
@@ -287,17 +287,23 @@ struct when_all_state {
     // Close the callback race before consuming the slots. The terminal call
     // may destroy the operation, so no path may access the state afterward.
     on_stop.reset();
-    terminal_kind final_terminal = terminal.load(std::memory_order_acquire);
-    if (final_terminal == terminal_kind::error) {
-      deliver_error(std::move(receiver), std::move(*error));
-    } else if (final_terminal == terminal_kind::stopped) {
-      bexec::set_stopped(std::move(receiver));
-    } else {
-      if constexpr (SendsValue) {
-        deliver_success(std::move(receiver), std::move(values));
-      } else {
-        bexec::set_value(std::move(receiver));
+    // Only instantiate channels declared for this receiver environment.
+    // A nonempty error set can contain std::monostate as a real payload.
+    const auto result = terminal.load(std::memory_order_acquire);
+    if constexpr (Completions::template count_of<set_error_t>() != 0) {
+      if (result == terminal_kind::error) {
+        deliver_error(std::move(receiver), std::move(*error));
+        return;
       }
+    }
+    if constexpr (Completions::template count_of<set_stopped_t>() != 0) {
+      if (result == terminal_kind::stopped) {
+        bexec::set_stopped(std::move(receiver));
+        return;
+      }
+    }
+    if constexpr (Completions::template count_of<set_value_t>() != 0) {
+      deliver_success(std::move(receiver), std::move(values));
     }
   }
 
@@ -327,10 +333,7 @@ struct when_all_state {
                             ErrorVariant&& error_value) noexcept {
     std::visit(
         [&recv](auto& error) noexcept {
-          using error_type = remove_cvref_t<decltype(error)>;
-          if constexpr (!std::same_as<error_type, std::monostate>) {
-            bexec::set_error(std::move(recv), std::move(error));
-          }
+          bexec::set_error(std::move(recv), std::move(error));
         },
         error_value);
   }

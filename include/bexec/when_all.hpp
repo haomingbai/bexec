@@ -81,11 +81,12 @@ class when_all_sender {
                                                  Senders...>;
     using values_tuple =
         detail::when_all_values_tuple_for_env_t<child_env, Senders...>;
+    using completions = detail::when_all_completion_signatures_for_env_t<
+        child_env, receiver_env, Senders...>;
     static constexpr bool sends_value =
-        (detail::sender_has_single_value_completion_v<Senders, child_env> &&
-         ...);
+        completions::template count_of<set_value_t>() != 0;
     using state_type = detail::when_all_state<Receiver, error_variant,
-                                              values_tuple, sends_value>;
+                                              values_tuple, completions>;
     using indices = std::index_sequence_for<Senders...>;
     using operation_tuple =
         typename detail::when_all_operation_tuple<state_type, sender_tuple,

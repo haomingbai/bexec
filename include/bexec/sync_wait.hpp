@@ -13,6 +13,7 @@
 #ifndef BEXEC_INCLUDE_BEXEC_SYNC_WAIT_HPP_
 #define BEXEC_INCLUDE_BEXEC_SYNC_WAIT_HPP_
 
+#include <bexec/detail/completion_storage.hpp>
 #include <bexec/detail/config.hpp>
 #include <bexec/detail/type_traits.hpp>
 #include <bexec/into_variant.hpp>
@@ -128,9 +129,8 @@ class sync_wait_receiver {
 
   template <class Error>
   void set_error(Error&& error) noexcept {
-    using error_type = std::decay_t<Error>;
-    state_->error.emplace(std::in_place_type<error_type>,
-                          std::forward<Error>(error));
+    bexec::detail::emplace_completion<std::decay_t<Error>>(
+        state_->error, std::forward<Error>(error));
     state_->loop->finish();
   }
 
@@ -144,7 +144,7 @@ class sync_wait_receiver {
 };
 
 template <class ErrorVariant>
-[[noreturn]] void throw_error(ErrorVariant error) {
+[[noreturn]] void throw_error(ErrorVariant&& error) {
   std::visit(
       [](auto& value) -> void {
         using error_type = std::decay_t<decltype(value)>;

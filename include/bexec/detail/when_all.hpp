@@ -14,6 +14,7 @@
 #define BEXEC_INCLUDE_BEXEC_DETAIL_WHEN_ALL_HPP_
 
 #include <atomic>
+#include <bexec/detail/completion_storage.hpp>
 #include <bexec/detail/config.hpp>
 #include <bexec/detail/manual_lifetime.hpp>
 #include <bexec/detail/type_traits.hpp>
@@ -267,7 +268,8 @@ struct when_all_state {
   void child_error(Error&& error_value) noexcept {
     if (claim_terminal(terminal_kind::error)) {
       // Only the first failing child writes the shared error slot.
-      store_error(std::forward<Error>(error_value));
+      emplace_completion<std::decay_t<Error>>(error,
+                                              std::forward<Error>(error_value));
       stop_source.request_stop();
     }
     arrive();
@@ -304,26 +306,6 @@ struct when_all_state {
     }
     if constexpr (Completions::template count_of<set_value_t>() != 0) {
       deliver_success(std::move(receiver), std::move(values));
-    }
-  }
-
-  template <class Error>
-  void store_error(Error&& error_value) noexcept {
-    using error_type = std::decay_t<Error>;
-    static_assert(variant_contains_v<error_type, ErrorVariant>,
-                  "when_all child sent an error type not listed in "
-                  "completion signatures");
-    if constexpr (std::is_nothrow_constructible_v<error_type, Error>) {
-      error.emplace(std::in_place_type<error_type>,
-                    std::forward<Error>(error_value));
-    } else {
-      try {
-        error.emplace(std::in_place_type<error_type>,
-                      std::forward<Error>(error_value));
-      } catch (...) {
-        error.emplace(std::in_place_type<std::exception_ptr>,
-                      std::current_exception());
-      }
     }
   }
 

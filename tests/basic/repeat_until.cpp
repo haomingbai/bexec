@@ -19,6 +19,7 @@
 #include <bexec/scheduler.hpp>
 #include <bexec/sender.hpp>
 #include <bexec/then.hpp>
+#include <bexec/when_all.hpp>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -282,6 +283,54 @@ TEST(basic, repeat_until_stores_values_from_the_child_environment) {
   auto op = bexec::connect(work, out);
   bexec::start(op);
   EXPECT_EQ(out.state->signal, signal_kind::value);
+}
+
+TEST(basic, repeat_until_connects_without_moving_copied_callables) {
+  struct factory : borrowed_payload {
+    auto operator()() const noexcept { return bexec::just(7); }
+  };
+  struct done : borrowed_payload {
+    bool operator()() const noexcept { return true; }
+  };
+  struct receiver {
+    void set_value(int n) noexcept { EXPECT_EQ(n, 7); }
+    void set_stopped() noexcept { ADD_FAILURE(); }
+  };
+  const factory make;
+  const done stop;
+  const auto work = bexec::repeat_until(make, stop);
+  static_assert(noexcept(bexec::repeat_until(make, stop)));
+  static_assert(noexcept(bexec::connect(work, receiver{})));
+  static_assert(!noexcept(bexec::connect(
+      std::declval<std::remove_const_t<decltype(work)>>(), receiver{})));
+  auto op = bexec::connect(work, receiver{});
+  bexec::start(op);
+}
+
+TEST(basic, repeat_until_composes_in_when_all_without_an_error_channel) {
+  auto work = bexec::repeat_until([]() noexcept { return bexec::just(42); },
+                                  []() noexcept { return true; });
+  any_receiver out;
+  static_assert(noexcept(bexec::connect(std::move(work), std::move(out))));
+  auto op = bexec::connect(bexec::when_all(std::move(work)), out);
+  bexec::start(op);
+  EXPECT_EQ(out.state->signal, signal_kind::value);
+  EXPECT_EQ(out.state->int_value, 42);
+}
+
+TEST(basic, repeat_until_reports_setup_failure_without_a_child_error_channel) {
+  auto work = bexec::repeat_until(
+      []() noexcept { return throwing_schedule_scheduler::sender{}; },
+      []() noexcept { return true; });
+  EXPECT_TRUE((std::same_as<bexec::error_types_of_t<decltype(work)>,
+                            std::variant<std::exception_ptr>>));
+  any_receiver out;
+  auto op = bexec::connect(std::move(work), out);
+  bexec::start(op);
+  ASSERT_EQ(out.state->signal, signal_kind::error);
+  ASSERT_TRUE(out.state->exception);
+  EXPECT_THROW(std::rethrow_exception(out.state->exception),
+               std::runtime_error);
 }
 
 TEST(basic, repeat_until_reports_throwing_child_connection) {

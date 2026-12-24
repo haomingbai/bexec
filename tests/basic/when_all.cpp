@@ -305,6 +305,45 @@ static_assert(
     std::variant_size_v<bexec::error_types_of_t<error_when_all>> == 1,
     "nothrow error when_all must expose only the original error type");
 
+TEST(basic, when_all_delivers_monostate_as_a_real_error) {
+  stop_trace trace;
+  auto op = bexec::connect(bexec::when_all(bexec::just_error(std::monostate{}),
+                                           bexec::just_error(42)),
+                           stop_probe{{}, &trace});
+  bexec::start(op);
+  EXPECT_EQ(trace.count, 1);
+  EXPECT_EQ(trace.result, signal_kind::error);
+}
+
+TEST(basic, when_all_accepts_receivers_with_only_the_declared_channel) {
+  struct value_only {
+    int& result;
+    void set_value(int value) noexcept { result = value; }
+  };
+  struct error_only {
+    int& result;
+    void set_error(std::monostate) noexcept { ++result; }
+  };
+  struct stopped_only {
+    int& result;
+    void set_stopped() noexcept { ++result; }
+  };
+
+  int result = 0;
+  auto success =
+      bexec::connect(bexec::when_all(bexec::just(11)), value_only{result});
+  bexec::start(success);
+  EXPECT_EQ(result, 11);
+  auto failure = bexec::connect(
+      bexec::when_all(bexec::just_error(std::monostate{})), error_only{result});
+  bexec::start(failure);
+  EXPECT_EQ(result, 12);
+  auto stopped = bexec::connect(bexec::when_all(bexec::just_stopped()),
+                                stopped_only{result});
+  bexec::start(stopped);
+  EXPECT_EQ(result, 13);
+}
+
 TEST(basic, when_all_aggregation_paths) {
   static_assert(!std::is_invocable_v<decltype(bexec::when_all)>);
 

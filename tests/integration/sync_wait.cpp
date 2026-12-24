@@ -15,6 +15,7 @@
 #include <bexec/sync_wait.hpp>
 #include <bexec/then.hpp>
 #include <bexec/when_all.hpp>
+#include <exception>
 #include <optional>
 #include <tuple>
 #include <variant>
@@ -145,6 +146,7 @@ struct inline_scheduler {
 };
 
 struct distinguish_payload {
+  double operator()(std::exception_ptr) const noexcept { return -1; }
   double operator()(int&& value) const noexcept { return value + 0.5; }
   int operator()(const int& value) const noexcept { return value; }
 };
@@ -163,6 +165,12 @@ TEST(integration, stored_completions_use_owned_payload_overloads) {
       bexec::then(distinguish_payload{}));
   ASSERT_TRUE(scheduled);
   EXPECT_EQ(std::get<0>(*scheduled), 41.5);
+
+  auto grouped = bexec::this_thread::sync_wait(
+      bexec::when_all(borrowed_sender<bexec::set_error_t>{}, bexec::just()) |
+      bexec::upon_error(distinguish_payload{}));
+  ASSERT_TRUE(grouped);
+  EXPECT_EQ(std::get<0>(*grouped), 41.5);
 
   auto repeated = bexec::this_thread::sync_wait(
       bexec::repeat_until(

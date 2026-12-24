@@ -1,7 +1,12 @@
 # Sender Factories
 
 Sender factories create senders that complete immediately with predefined
-results.
+results. `just` and `just_error` own decayed copies of their arguments.
+An lvalue argument is copied directly into the sender. Connecting a copyable
+sender as a const lvalue copies its payload directly into the operation,
+so a potentially throwing move is never needed for that copy. Connecting
+an rvalue moves its payload. Passing another sender as an argument stores
+that sender as a value or error.
 
 ## `just`
 

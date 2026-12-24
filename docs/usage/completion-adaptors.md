@@ -109,10 +109,12 @@ auto s = bexec::then(bexec::just(1), [](int x) { return x + 1; });
 
 ## Completion Signature Transformation
 
-`then`, `upon_error`, and `upon_stopped` turn the selected completion kind into a
-value completion and always add `std::exception_ptr` to possible errors (to cover
-callable or connect failures). Non-selected completion signatures are preserved
-as-is.
+`then`, `upon_error`, and `upon_stopped` forward the callable result directly.
+A callable returning `T&` produces `set_value_t(T&)`. The caller must keep the
+referent alive through delivery. A void result produces `set_value_t()`.
+A potentially throwing invocation adds `set_error_t(std::exception_ptr)`.
+Non-selected signatures are preserved. A failed upstream connection throws
+from `connect` before the operation starts.
 
 ## `into_variant`
 
@@ -120,6 +122,11 @@ as-is.
 `std::variant<std::tuple<...>, ...>` value. Duplicate tuple alternatives are
 removed from the variant type. Errors and stopped completion are forwarded
 unchanged.
+
+Each tuple is constructed directly inside the variant from the incoming
+arguments. Only a potentially throwing tuple construction introduces an
+exception error channel. Each input to `when_all_with_variant` must have
+a value signature, as required by `into_variant`.
 
 The alternatives come from the upstream signatures in the receiver's
 environment. For example, a future that normally delivers an `int` may have

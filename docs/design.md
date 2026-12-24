@@ -23,7 +23,6 @@ graph TB
     end
 
     subgraph "Internal Detail"
-        OPS["Operation Helpers<br/>pass_through_operation"]
         STORAGE["Type-Erasure Storage<br/>manual_lifetime<br/>manual_variant<br/>operation_storage"]
         META["Metadata<br/>type_list / completion_signatures<br/>signature transforms"]
     end
@@ -169,16 +168,14 @@ sender. When connected, it wraps the downstream receiver in a
 Non-selected completions are forwarded directly by the internal receiver without
 invoking the callable.
 
-Signature transformation follows a uniform rule: the selected completion
-arguments are forwarded to `fn`; the return type becomes
-`set_value_t(decay_t<Result>)` (or `set_value_t()` for void return); and
-`set_error_t(std::exception_ptr)` is always added to cover callable or connect
-exceptions.
+The selected completion arguments are forwarded to `fn`. Its return type
+becomes `set_value_t(Result)` with references preserved, or `set_value_t()`
+for a void return. A potentially throwing invocation contributes
+`set_error_t(std::exception_ptr)`.
 
-The operation state uses `detail::pass_through_operation` to wrap the upstream
-operation. This is a lightweight forwarding wrapper: operation storage is
-delegated to the upstream sender's own operation state without custom allocation
-or type-erased dispatch.
+The adaptor connects its stored upstream sender directly to the wrapped
+receiver. The upstream operation already provides all the storage and
+the `start()` entry point.
 
 The pipeable `completion_adaptor_closure` follows the same pattern as
 `let_closure`. Adaptor closure objects are cheap value types that store the
@@ -198,12 +195,9 @@ Duplicate tuple alternatives are removed at compile time via the internal
 `variant<std::tuple<int>>` rather than `variant<std::tuple<int>,
 std::tuple<int>>`.
 
-The implementation is intentionally simple: the `into_variant_receiver` wraps
-the downstream receiver, storing the value as a variant in-place. No custom
-operation state is required — `into_variant` reuses `pass_through_operation`
-because it does not need to store extra child operations or manage queued
-callbacks. It only intercepts `set_value` to pack the value into the variant
-before forwarding.
+The `into_variant_receiver` constructs the selected tuple directly in the
+variant. This needs one copy for a borrowed argument, even if moving a
+copy would throw. The upstream operation owns the wrapped receiver.
 
 `when_all_with_variant` is defined as the composition
 `when_all(into_variant(sender)...)`, applying `into_variant` to each child

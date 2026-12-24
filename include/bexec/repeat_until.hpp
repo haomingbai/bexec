@@ -56,11 +56,19 @@ class repeat_until_sender {
                                                 Env>::completion_signatures{};
   }
 
-  repeat_until_sender(Factory factory, Predicate predicate)
-      : factory_(std::move(factory)), predicate_(std::move(predicate)) {}
+  template <class F, class P>
+    requires std::constructible_from<Factory, F> &&
+                 std::constructible_from<Predicate, P>
+  repeat_until_sender(F&& factory, P&& predicate) noexcept(
+      std::is_nothrow_constructible_v<Factory, F> &&
+      std::is_nothrow_constructible_v<Predicate, P>)
+      : factory_(std::forward<F>(factory)),
+        predicate_(std::forward<P>(predicate)) {}
 
   template <class Receiver>
-  auto connect(Receiver receiver) && {
+  auto connect(Receiver receiver) && noexcept(
+      noexcept(detail::repeat_until_operation<Factory, Predicate, Receiver>{
+          std::move(factory_), std::move(predicate_), std::move(receiver)})) {
     return detail::repeat_until_operation<Factory, Predicate, Receiver>{
         std::move(factory_), std::move(predicate_), std::move(receiver)};
   }
@@ -68,7 +76,9 @@ class repeat_until_sender {
   template <class Receiver>
     requires std::copy_constructible<Factory> &&
              std::copy_constructible<Predicate>
-  auto connect(Receiver receiver) const& {
+  auto connect(Receiver receiver) const& noexcept(
+      noexcept(detail::repeat_until_operation<Factory, Predicate, Receiver>{
+          factory_, predicate_, std::move(receiver)})) {
     return detail::repeat_until_operation<Factory, Predicate, Receiver>{
         factory_, predicate_, std::move(receiver)};
   }
@@ -77,6 +87,10 @@ class repeat_until_sender {
   Factory factory_;
   Predicate predicate_;
 };
+
+template <class Factory, class Predicate>
+repeat_until_sender(Factory, Predicate)
+    -> repeat_until_sender<Factory, Predicate>;
 
 /**
  * @brief Function object that creates repeat_until senders.
@@ -92,8 +106,10 @@ struct repeat_until_t {
                { std::invoke(make) } -> sender;
                static_cast<bool>(std::invoke(done));
              }
-  [[nodiscard]] auto operator()(Factory&& factory,
-                                Predicate&& predicate) const {
+  [[nodiscard]] auto operator()(Factory&& factory, Predicate&& predicate) const
+      noexcept(
+          std::is_nothrow_constructible_v<std::decay_t<Factory>, Factory> &&
+          std::is_nothrow_constructible_v<std::decay_t<Predicate>, Predicate>) {
     return repeat_until_sender<std::decay_t<Factory>, std::decay_t<Predicate>>{
         std::forward<Factory>(factory), std::forward<Predicate>(predicate)};
   }

@@ -18,6 +18,7 @@
 #ifndef BEXEC_INCLUDE_BEXEC_DETAIL_LET_HPP_
 #define BEXEC_INCLUDE_BEXEC_DETAIL_LET_HPP_
 
+#include <bexec/detail/child_setup.hpp>
 #include <bexec/detail/completion_adaptor.hpp>
 #include <bexec/detail/manual_variant.hpp>
 #include <bexec/detail/type_traits.hpp>
@@ -33,26 +34,6 @@
 
 namespace bexec::detail {
 
-// Metadata is queried before the receiver is known. Use the same pointer
-// wrapper as the real connection, with the requested environment.
-template <class Env = empty_env>
-struct let_env_receiver {
-  Env get_env() const noexcept;
-  template <class... Args>
-  void set_value(Args&&...) noexcept;
-  template <class Error>
-  void set_error(Error&&) noexcept;
-  void set_stopped() noexcept;
-};
-
-template <class Fn, class ChildReceiver, class... Args>
-concept nothrow_let_setup = requires {
-  {
-    bexec::connect(std::invoke(std::declval<Fn&>(), std::declval<Args>()...),
-                   std::declval<ChildReceiver>())
-  } noexcept;
-};
-
 template <class Tag, class Fn, class Signature, class... Env>
 struct let_signature : forwarded_signature<Tag, Signature> {};
 
@@ -66,7 +47,7 @@ struct let_signature<Tag, Fn, Tag(Args...), Env...> {
   using type = completion_signatures_to_type_list_t<
       sender_completion_signatures_t<child, Env...>>;
   static constexpr bool nothrow =
-      nothrow_let_setup<Fn, receiver_ref<let_env_receiver<Env...>>, Args...>;
+      nothrow_child_setup<Fn, receiver_ref<metadata_receiver<Env...>>, Args...>;
 };
 
 template <class Tag, class Fn, class Sender, class... Env>
@@ -151,7 +132,7 @@ class let_operation {
       return bexec::connect(std::invoke(fn_, std::forward<Args>(args)...),
                             child_receiver{receiver_});
     };
-    if constexpr (nothrow_let_setup<Fn, child_receiver, Args...>) {
+    if constexpr (nothrow_child_setup<Fn, child_receiver, Args...>) {
       child_.template emplace_from<child>(connect);
     } else {
       // A third-party connect can depend on more than the environment.

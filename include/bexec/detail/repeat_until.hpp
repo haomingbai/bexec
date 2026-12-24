@@ -19,6 +19,7 @@
 
 #include <atomic>
 #include <bexec/completion_signatures.hpp>
+#include <bexec/detail/child_setup.hpp>
 #include <bexec/detail/completion_storage.hpp>
 #include <bexec/detail/config.hpp>
 #include <bexec/detail/manual_lifetime.hpp>
@@ -39,6 +40,9 @@
 
 namespace bexec::detail {
 
+template <class Factory, class Predicate, class Receiver>
+class repeat_until_child_receiver;
+
 // The public signatures and the operation's storage must describe the same
 // child. In particular, registration errors can depend on the downstream token.
 template <class Factory, class Predicate, class... Env>
@@ -55,15 +59,22 @@ struct repeat_until_traits {
   static constexpr bool predicate_nothrow =
       noexcept(static_cast<bool>(std::invoke(std::declval<Predicate&>())));
   static constexpr bool factory_nothrow = std::is_nothrow_invocable_v<Factory&>;
-  static constexpr bool need_exception_ptr = !(
-      errors_nothrow && values_nothrow && predicate_nothrow && factory_nothrow);
+  using child_errors = sender_stored_error_types_t<sender_type, Env...>;
+  using probe = repeat_until_child_receiver<Factory, Predicate,
+                                            metadata_receiver<Env...>>;
+  // A metadata-only sender has no connection to inspect. The real
+  // connection below checks any receiver-specific exception specification.
+  static constexpr bool throwing_connect =
+      std::invocable<connect_t, sender_type, probe> &&
+      !std::is_nothrow_invocable_v<connect_t, sender_type, probe>;
+  static constexpr bool need_exception_ptr =
+      !(errors_nothrow && values_nothrow && predicate_nothrow &&
+        factory_nothrow) ||
+      (throwing_connect &&
+       !type_list_contains_v<std::exception_ptr, child_errors>);
 
   using errors = unique_type_list_t<concat_type_lists_t<
-      sender_stored_error_types_t<sender_type, Env...>,
-      maybe_type_list_t<need_exception_ptr, std::exception_ptr>>>;
-  // The child can supply this channel even when the loop adds no errors.
-  static constexpr bool can_report_exception =
-      type_list_contains_v<std::exception_ptr, errors>;
+      child_errors, maybe_type_list_t<need_exception_ptr, std::exception_ptr>>>;
   template <bool IncludeStopped>
   using signatures = completion_signatures_from_type_list_t<concat_type_lists_t<
       value_signatures, maybe_type_list_t<IncludeStopped, set_stopped_t()>,
@@ -88,7 +99,7 @@ class repeat_until_child_receiver {
   // parent_->receiver() access — to be instantiated too early.
   using env_type = receiver_env_t<Receiver>;
 
-  repeat_until_child_receiver(parent_type& parent, std::uint64_t epoch)
+  repeat_until_child_receiver(parent_type& parent, std::uint64_t epoch) noexcept
       : parent_(&parent), child_epoch_(epoch) {}
 
   [[nodiscard]] env_type get_env() const noexcept {
@@ -125,14 +136,15 @@ class repeat_until_operation {
   using stored_completion =
       completion_variant_t<typename traits::stored_signatures>;
 
+  template <class F, class P>
   repeat_until_operation(
-      Factory factory, Predicate predicate,
-      Receiver
-          receiver) noexcept(std::is_nothrow_move_constructible_v<Factory> &&
-                             std::is_nothrow_move_constructible_v<Predicate> &&
+      F&& factory, P&& predicate,
+      Receiver&&
+          receiver) noexcept(std::is_nothrow_constructible_v<Factory, F> &&
+                             std::is_nothrow_constructible_v<Predicate, P> &&
                              std::is_nothrow_move_constructible_v<Receiver>)
-      : factory_(std::move(factory)),
-        predicate_(std::move(predicate)),
+      : factory_(std::forward<F>(factory)),
+        predicate_(std::forward<P>(predicate)),
         receiver_(std::move(receiver)) {}
 
   repeat_until_operation(const repeat_until_operation&) = delete;
@@ -237,21 +249,18 @@ class repeat_until_operation {
       return bexec::connect(std::invoke(factory_),
                             child_receiver_type{*this, child_epoch});
     };
-    if constexpr (traits::factory_nothrow &&
-                  noexcept(
-                      bexec::connect(std::declval<sender_type>(),
-                                     std::declval<child_receiver_type>()))) {
+    if constexpr (nothrow_child_setup<Factory, child_receiver_type>) {
       current_.emplace_from(make_operation);
     } else {
+      static_assert(
+          type_list_contains_v<std::exception_ptr, typename traits::errors>,
+          "repeat_until requires a nonthrowing child connect when "
+          "its signatures omit std::exception_ptr");
       try {
         current_.emplace_from(make_operation);
       } catch (...) {
-        if constexpr (traits::can_report_exception) {
-          bexec::set_error(std::move(receiver_), std::current_exception());
-          return false;
-        } else {
-          std::terminate();
-        }
+        bexec::set_error(std::move(receiver_), std::current_exception());
+        return false;
       }
     }
     return true;

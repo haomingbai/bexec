@@ -212,6 +212,10 @@ callback registration can throw. In that environment, `let_error` can recover
 from the registration failure even if the future's producer always succeeds.
 
 The child sender's completion signatures become the result. Non-selected upstream
-completions are preserved as-is. When exceptions are enabled, exceptions thrown
-by the callable or during child sender connection are delivered as
-`set_error(std::exception_ptr)`.
+completions are preserved as-is. The adaptor includes
+`set_error(std::exception_ptr)` when the factory or the selected child
+connection can throw. A `noexcept` factory alone is insufficient. For
+example, a factory returning `just(1)` can omit this channel, while a
+nonthrowing factory returning a sender with a throwing `connect` needs it.
+An exception connecting the upstream sender propagates to the caller of
+`connect` before the operation starts.

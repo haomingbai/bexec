@@ -23,7 +23,7 @@ graph TB
     end
 
     subgraph "Internal Detail"
-        STORAGE["Type-Erasure Storage<br/>manual_lifetime<br/>manual_variant<br/>operation_storage"]
+        STORAGE["Type-Erasure Storage<br/>manual_lifetime<br/>manual_variant"]
         META["Metadata<br/>type_list / completion_signatures<br/>signature transforms"]
     end
 
@@ -135,7 +135,8 @@ This allows a legacy sender with only that last query to satisfy
 `sender_to<S, Receiver>` checks the signatures for the receiver's environment.
 
 `then`, `upon_error`, and `upon_stopped` transform the selected completion kind
-into a value completion and add `std::exception_ptr` to possible errors.
+into a value completion. A potentially throwing callable adds an error of type
+`std::exception_ptr`.
 `let_value`, `let_error`, and `let_stopped` replace the selected upstream
 completion signatures with the completion signatures of the sender returned by
 the user callable, preserve non-selected completions, and add
@@ -292,7 +293,7 @@ flowchart TD
 
 Several operation states need to store one of several possible child operation
 types without heap allocation, `std::function`, or `std::optional`. The library
-uses three internal detail types for this, all defined in
+uses two internal types for this, both defined in
 `include/bexec/detail/` and not part of the public API contract.
 
 **`detail::manual_lifetime<T>`** — Optional-like storage that can construct
@@ -311,15 +312,8 @@ moves. The active alternative is tracked by a function pointer `destroy_` that
 knows how to destroy the stored object. Copy and move are deleted. This is used
 when one of several possible types must be stored — for example, the child
 operation types implied by the selected upstream completion signatures in
-`let_*` and `on`.
-
-**`detail::operation_storage<type_list<Operations...>>`** — Extends
-`manual_variant` with type-erased `start()` dispatch. It stores a function
-pointer `start_` that dispatches to `bexec::start()` on the active alternative.
-Used in `on` to start whichever child operation is currently active without
-requiring the caller to know its concrete type. The interface exposes
-`emplace_from<T>(factory)` to construct an alternative and wire up the
-`start_` pointer, and `start()` to launch the active operation.
+`let_*`. The selected child type is known at the call to `start`, so
+`let_*` starts the stored object directly.
 
 These types share a common design rationale:
 
@@ -332,30 +326,6 @@ These types share a common design rationale:
   never implicit or copy-based.
 - **Not public API** — these are implementation details; the public API surface
   remains sender/receiver concepts and concrete sender/adaptor types.
-
-### Storage Hierarchy
-
-```mermaid
-flowchart TB
-    subgraph "operation_storage&lt;OpA, OpB, OpC&gt;"
-        direction TB
-        START_PTR["start_ = &start_model&lt;OpA&gt;"]
-        subgraph "manual_variant&lt;OpA, OpB, OpC&gt;"
-            DESTROY_PTR["destroy_ = &destroy_model&lt;OpA&gt;"]
-            BUFFER["aligned storage[max(sizeof(OpA), sizeof(OpB), sizeof(OpC))]"]
-        end
-        START_PTR -->|"dispatches to"| BEXEC_START["bexec::start(op)"]
-        BEXEC_START -->|"calls"| OP_START["op.start()"]
-    end
-
-    subgraph "Used in"
-        ON["on adaptor<br/>(type-erased child start)"]
-        LET["let_* adaptors<br/>(one of N child operation types)"]
-    end
-
-    ON --> START_PTR
-    LET --> DESTROY_PTR
-```
 
 ## Stop Token Model
 
@@ -427,7 +397,7 @@ The operation state stores:
 
 - the user callable,
 - the downstream receiver,
-- the upstream operation in `manual_lifetime`,
+- the upstream operation as a direct member,
 - storage for one selected child operation.
 
 The child operation storage is a small in-place type switch over the operation
@@ -435,8 +405,9 @@ types implied by the selected upstream completion signatures. It does not use
 heap allocation, `std::function`, or `std::optional`, and it does not require
 child operation states to be movable.
 
-Receivers used by the upstream and child operations store only a pointer back
-to the parent operation state. For that reason, the `let_*` operation state
+The upstream receiver points to the parent operation. The selected child
+uses the same receiver reference as `associate`, pointing to the downstream
+receiver in the parent. To keep both addresses stable, the operation
 deletes copy and move operations. This follows the library-wide operation
 lifetime rule: the operation state must remain alive until the terminal signal
 is delivered.
@@ -452,12 +423,12 @@ flowchart TB
     subgraph "let_operation&lt;Tag, Sender, Fn, Receiver&gt;"
         FN_STORE["fn_ (callable)"]
         RECV_STORE["receiver_ (downstream)"]
-        UPSTREAM["manual_lifetime&lt;UpstreamOp&gt;<br/>upstream operation"]
-        CHILD["operation_storage&lt;ChildOpA, ChildOpB, ...&gt;<br/>selected child operation"]
+        UPSTREAM["UpstreamOp<br/>upstream operation"]
+        CHILD["manual_variant&lt;ChildOpA, ChildOpB, ...&gt;<br/>selected child operation"]
     end
 
     UPSTREAM_RECV["let_receiver<br/>(intercepts selected completion)"] -->|"pointer"| LET_OP["let_operation"]
-    CHILD_RECV["let_child_receiver<br/>(forwards to downstream)"] -->|"pointer"| LET_OP
+    CHILD_RECV["receiver_ref"] -->|"pointer"| RECV_STORE
 
     UPSTREAM -.->|"started first"| UPSTREAM_RECV
     UPSTREAM_RECV -->|"set_value/set_error/set_stopped<br/>→ calls fn → returns child sender"| CHILD

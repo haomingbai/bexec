@@ -159,11 +159,13 @@ no throwing source exists:
 - `into_variant`: each value tuple must load into the result variant through
   its conditionally `noexcept` converting constructor.
 
-Whether a child `connect` can throw cannot be analyzed at the type level
-(completion signatures have no receiver parameter), so adaptors treat a
-`noexcept` child `connect` as an implicit prerequisite once extraction
-succeeds. `when_all` enforces this prerequisite with a compile-time check;
-see [algorithms.md](algorithms.md).
+Completion signatures depend on the environment but do not name the
+downstream receiver. The `let_*` adaptors check the child connection using a
+receiver reference with that environment. If this check fails or the call
+can throw, the adaptor adds `std::exception_ptr`. When the final signatures
+omit that channel, the actual child connection must also be nonthrowing.
+See [algorithms.md](algorithms.md) for the corresponding requirements of
+`when_all` and `repeat_until`.
 
 ### The `completion_signatures` Type
 

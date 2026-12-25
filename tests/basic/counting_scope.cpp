@@ -819,6 +819,31 @@ TEST(basic, counting_scope_spawn_waits_for_start_before_releasing_state) {
   EXPECT_EQ(state->signal, signal_kind::value);
 }
 
+struct scope_metadata {
+  using completion_signatures =
+      bexec::completion_signatures<bexec::set_value_t()>;
+};
+struct scope_unbound : scope_metadata {
+  template <class Self, class Env>
+  static consteval auto get_completion_signatures() {}
+};
+
+TEST(basic, associated_senders_check_the_wrapped_connection_and_move) {
+  auto check = []<class Token>(Token token) {
+    using associated = decltype(bexec::associate(
+        std::declval<const direct_connect_sender&>(), token));
+    static_assert(!std::is_nothrow_move_constructible_v<associated>);
+    using metadata = decltype(bexec::associate(scope_metadata{}, token));
+    static_assert(bexec::sender_in<metadata>);
+    static_assert(!bexec::sender_to<metadata, any_receiver>);
+    static_assert(!bexec::sender_to<const metadata&, any_receiver>);
+    using unbound = decltype(bexec::associate(scope_unbound{}, token));
+    static_assert(!bexec::sender_in<unbound>);
+  };
+  check(simple_scope_token_type{});
+  check(counting_scope_token_type{});
+}
+
 TEST(basic, associate_connects_an_lvalue_child_without_moving_it) {
   auto check = []<class Scope>() {
     Scope scope;

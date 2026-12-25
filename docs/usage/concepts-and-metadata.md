@@ -165,8 +165,12 @@ In these queries a potentially throwing child connection contributes an
 exception channel. The actual connection must also be nonthrowing whenever
 the declared signatures omit that channel.
 
-A sender with only metadata can participate in signature queries. Use
-`sender_to<S, R>` to check whether an adaptor can connect to a receiver.
+A sender with only metadata can participate in signature queries.
+`when_all` checks each child's indexed receiver when testing `sender_to`,
+so a metadata-only child keeps the group queryable and prevents connection.
+If an upstream sender has no valid signatures in an environment,
+`sender_in` is false for `into_variant` and `when_all_with_variant` in
+that environment too.
 See [algorithms.md](algorithms.md) for group and loop requirements.
 
 ### The `completion_signatures` Type

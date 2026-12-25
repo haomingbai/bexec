@@ -45,6 +45,15 @@ connected operation is destroyed. If the scope rejects the association,
 starting that operation completes the receiver with `set_stopped()` and does
 not connect or start the child.
 
+Both built-in scope tokens copy an lvalue child into the adaptor. Connecting
+the adaptor as an rvalue consumes that stored child directly. Connecting
+a copyable adaptor as a const lvalue first copies it and acquires a separate
+association. Moving the adaptor itself can throw if moving its child can
+throw. If child connection throws, the consumed child is destroyed before
+its association is released, and the exception propagates from `connect`.
+A signature query needs only the wrapped sender's metadata. `sender_to`
+also checks that the wrapped child can connect in the receiver's environment.
+
 ```cpp
 auto associated = bexec::just(42) | bexec::associate(token);
 auto result = bexec::this_thread::sync_wait(std::move(associated));

@@ -374,20 +374,31 @@ class when_all_child_receiver {
   State* state_;
 };
 
-template <class State, class SenderTuple, std::size_t Index>
-using when_all_child_operation_t = decltype(bexec::connect(
-    std::declval<std::tuple_element_t<Index, SenderTuple>>(),
-    std::declval<when_all_child_receiver<Index, State>>()));
+template <class Receiver, class... Senders>
+struct when_all_connections {
+  using env = receiver_env_t<Receiver>;
+  using child_env = env_with_stop_token<env>;
+  using errors = when_all_error_variant_for_env_t<child_env, env, Senders...>;
+  using values = when_all_values_tuple_for_env_t<child_env, Senders...>;
+  using completions =
+      when_all_completion_signatures_for_env_t<child_env, env, Senders...>;
+  using state = when_all_state<Receiver, errors, values, completions>;
 
-template <class State, class SenderTuple, class Indices>
-struct when_all_operation_tuple;
+  // Check exactly the indexed receivers used at start. Substitution fails
+  // here if a child has metadata but no matching connect overload.
+  template <operation_state Operation>
+  using slot = manual_lifetime<Operation>;
 
-template <class State, class SenderTuple, std::size_t... Indices>
-struct when_all_operation_tuple<State, SenderTuple,
-                                std::index_sequence<Indices...>> {
-  using type = std::tuple<manual_lifetime<
-      when_all_child_operation_t<State, SenderTuple, Indices>>...>;
+  template <std::size_t... I>
+  static auto operations(std::index_sequence<I...>)
+      -> std::tuple<slot<std::invoke_result_t<
+          connect_t, Senders, when_all_child_receiver<I, state>>>...>;
 };
+
+template <class Receiver, class... Senders>
+using when_all_operations_t =
+    decltype(when_all_connections<Receiver, Senders...>::operations(
+        std::index_sequence_for<Senders...>{}));
 
 }  // namespace bexec::detail
 #endif  // BEXEC_INCLUDE_BEXEC_DETAIL_WHEN_ALL_HPP_

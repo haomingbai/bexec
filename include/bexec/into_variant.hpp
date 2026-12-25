@@ -90,7 +90,9 @@ class into_variant_sender {
   template <class Self, class Env>
   [[nodiscard]] static consteval auto get_completion_signatures() {
     using upstream = detail::adaptor_upstream_t<Self, Sender>;
-    return detail::into_variant_completion_signatures_t<upstream, Env>{};
+    if constexpr (sender_in<upstream, Env>) {
+      return detail::into_variant_completion_signatures_t<upstream, Env>{};
+    }
   }
 
   template <class SenderArg>
@@ -99,7 +101,8 @@ class into_variant_sender {
       : sender_(std::forward<SenderArg>(sender)) {}
 
   template <class Receiver>
-    requires std::invocable<connect_t, Sender, wrapped_receiver<Receiver>>
+    requires sender_in<Sender, detail::receiver_env_t<Receiver>> &&
+             std::invocable<connect_t, Sender, wrapped_receiver<Receiver>>
   auto connect(Receiver receiver) && noexcept(noexcept(bexec::connect(
       std::move(sender_), wrapped_receiver<Receiver>{std::move(receiver)}))) {
     return bexec::connect(std::move(sender_),
@@ -108,6 +111,7 @@ class into_variant_sender {
 
   template <class Receiver>
     requires std::copy_constructible<Sender> &&
+             sender_in<const Sender&, detail::receiver_env_t<Receiver>> &&
              std::invocable<connect_t, const Sender&,
                             wrapped_receiver<Receiver, const Sender&>>
   auto connect(Receiver receiver) const& noexcept(noexcept(bexec::connect(

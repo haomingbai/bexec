@@ -70,23 +70,17 @@ class when_all_sender {
   class operation {
    public:
     using sender_tuple = std::tuple<Senders...>;
-    using receiver_env = detail::receiver_env_t<Receiver>;
-    using child_env = env_with_stop_token<receiver_env>;
-    using error_variant =
-        detail::when_all_error_variant_for_env_t<child_env, receiver_env,
-                                                 Senders...>;
-    using values_tuple =
-        detail::when_all_values_tuple_for_env_t<child_env, Senders...>;
-    using completions = detail::when_all_completion_signatures_for_env_t<
-        child_env, receiver_env, Senders...>;
+    using bindings = detail::when_all_connections<Receiver, Senders...>;
+    using receiver_env = typename bindings::env;
+    using child_env = typename bindings::child_env;
+    using values_tuple = typename bindings::values;
+    using completions = typename bindings::completions;
     static constexpr bool sends_value =
         completions::template count_of<set_value_t>() != 0;
-    using state_type = detail::when_all_state<Receiver, error_variant,
-                                              values_tuple, completions>;
+    using state_type = typename bindings::state;
+    using error_variant = typename bindings::errors;
     using indices = std::index_sequence_for<Senders...>;
-    using operation_tuple =
-        typename detail::when_all_operation_tuple<state_type, sender_tuple,
-                                                  indices>::type;
+    using operation_tuple = detail::when_all_operations_t<Receiver, Senders...>;
 
     operation(sender_tuple senders, Receiver receiver)
         : senders_(std::move(senders)),
@@ -113,10 +107,8 @@ class when_all_sender {
     void start_one() noexcept {
       using child_receiver = detail::when_all_child_receiver<Index, state_type>;
       using child_sender = std::tuple_element_t<Index, sender_tuple>;
-      using child_operation =
-          detail::when_all_child_operation_t<state_type, sender_tuple, Index>;
       auto& slot = std::get<Index>(operations_);
-      auto connect_child = [this]() -> child_operation {
+      auto connect_child = [this]() {
         return bexec::connect(std::move(std::get<Index>(senders_)),
                               child_receiver{state_});
       };
@@ -149,9 +141,11 @@ class when_all_sender {
   // Registration failure and final delivery move the receiver on a
   // noexcept path. Reject a throwing move before instantiating the state.
   template <class Receiver>
-  static constexpr bool can_connect =
-      std::is_nothrow_move_constructible_v<Receiver> &&
-      sender_in<when_all_sender, detail::receiver_env_t<Receiver>>;
+  static constexpr bool can_connect = requires {
+    requires std::is_nothrow_move_constructible_v<Receiver>;
+    requires sender_in<when_all_sender, detail::receiver_env_t<Receiver>>;
+    typename detail::when_all_operations_t<Receiver, Senders...>;
+  };
 
  public:
   template <class Receiver>

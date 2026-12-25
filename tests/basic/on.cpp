@@ -8,10 +8,12 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include <bexec/counting_scope.hpp>
 #include <bexec/just.hpp>
 #include <bexec/on.hpp>
 #include <bexec/repeat_until.hpp>
 #include <bexec/run_loop.hpp>
+#include <bexec/when_all.hpp>
 #include <memory>
 #include <stdexcept>
 #include <system_error>
@@ -76,6 +78,61 @@ using round_trip = decltype(bexec::on(env_data_scheduler{}, bexec::just()));
 static_assert(std::invocable<bexec::connect_t, starts, any_receiver>);
 static_assert(!std::invocable<bexec::connect_t, starts, with_scheduler>);
 static_assert(!std::invocable<bexec::connect_t, round_trip, with_scheduler>);
+
+struct metadata_only {
+  using completion_signatures =
+      bexec::completion_signatures<bexec::set_value_t()>;
+};
+
+struct metadata_scheduler {
+  auto schedule() const noexcept { return metadata_only{}; }
+  bool operator==(const metadata_scheduler&) const = default;
+};
+
+struct unbound_only : metadata_only {
+  template <class Self, class Env>
+  static consteval auto get_completion_signatures() {}
+};
+
+TEST(basic, scheduling_checks_each_step_before_forming_storage) {
+  using env = decltype(with_scheduler{}.get_env());
+  using no_return = env_receiver<bexec::env_with_scheduler<metadata_scheduler>>;
+  using join = decltype(std::declval<bexec::simple_counting_scope&>().join());
+  using work = decltype(bexec::just());
+
+  auto check = []<class Sender>(Sender sender) {
+    using group = decltype(bexec::when_all(std::move(sender)));
+    static_assert(bexec::sender_in<Sender, env>);
+    static_assert(bexec::sender_in<group, env>);
+    static_assert(!bexec::sender_to<Sender, with_scheduler>);
+    static_assert(!bexec::sender_to<const Sender&, with_scheduler>);
+    static_assert(!bexec::sender_to<group, with_scheduler>);
+  };
+  check(bexec::starts_on(status_scheduler{}, metadata_only{}));
+  check(bexec::on(status_scheduler{}, metadata_only{}));
+  check(bexec::starts_on(metadata_scheduler{}, work{}));
+  check(bexec::on(metadata_scheduler{}, work{}));
+  using returning = decltype(bexec::on(status_scheduler{}, work{}));
+  static_assert(bexec::sender_to<returning, with_scheduler>);
+  static_assert(!bexec::sender_to<returning, no_return>);
+  static_assert(!bexec::sender_to<join, no_return>);
+}
+
+TEST(basic, scheduling_rejects_invalid_environment_signatures) {
+  using env = decltype(with_scheduler{}.get_env());
+  static_assert(!bexec::sender_in<starts, env>);
+  static_assert(!bexec::sender_in<round_trip, env>);
+  using start = decltype(bexec::starts_on(status_scheduler{}, unbound_only{}));
+  using back = decltype(bexec::on(status_scheduler{}, unbound_only{}));
+  static_assert(!bexec::sender_in<start, env>);
+  static_assert(!bexec::sender_in<back, env>);
+
+  using invalid_return = bexec::env_with_scheduler<data_scheduler>;
+  using returning = decltype(bexec::on(status_scheduler{}, bexec::just()));
+  using join = decltype(std::declval<bexec::simple_counting_scope&>().join());
+  static_assert(!bexec::sender_in<returning, invalid_return>);
+  static_assert(!bexec::sender_in<join, invalid_return>);
+}
 
 struct failed_return_scheduler {
   auto schedule() const noexcept { return bexec::just_error(17); }

@@ -77,6 +77,8 @@ consteval bool schedule_values_supported(type_list<Values...>) {
 template <class Scheduler, class... Env>
 concept scheduling_target =
     scheduler<remove_cvref_t<Scheduler>&> &&
+    valid_completion_signatures<sender_completion_signatures_t<
+        schedule_sender_for_t<remove_cvref_t<Scheduler>>, Env...>> &&
     schedule_values_supported(
         sender_unique_value_tuple_list_t<
             schedule_sender_for_t<remove_cvref_t<Scheduler>>, Env...>{});
@@ -101,9 +103,11 @@ template <class Env>
 concept has_return_scheduler_for_env =
     scheduling_target<env_scheduler_t<Env>, Env>;
 
-template <class Receiver>
-concept has_return_scheduler =
-    has_return_scheduler_for_env<receiver_env_t<Receiver>>;
+// Unbound queries can describe a round trip without choosing its return
+// scheduler. A supplied scheduler must support the scheduling protocol.
+template <class Env>
+concept valid_return_schedule = !requires { typename env_scheduler_t<Env>; } ||
+                                has_return_scheduler_for_env<Env>;
 
 template <class Env>
 struct return_schedule_errors {
@@ -150,6 +154,13 @@ class schedule_receiver {
  private:
   Operation* operation_;
 };
+
+// Check the actual receiver before instantiating the parent's storage.
+template <class Operation, class Receiver,
+          class Scheduler = receiver_scheduler_t<Receiver>>
+concept schedules_to = scheduling_target<Scheduler, receiver_env_t<Receiver>> &&
+                       sender_to<schedule_sender_for_t<Scheduler>,
+                                 schedule_receiver<Operation, Receiver>>;
 
 }  // namespace bexec::detail
 #endif  // BEXEC_INCLUDE_BEXEC_DETAIL_SCHEDULE_HPP_

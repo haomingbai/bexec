@@ -97,12 +97,6 @@ class starts_on_child_receiver {
   Operation* operation_;
 };
 
-template <class Scheduler, class Receiver>
-concept can_schedule_round_trip =
-    has_return_scheduler<Receiver> &&
-    scheduling_target<Scheduler,
-                      scheduled_env_t<Scheduler, receiver_env_t<Receiver>>>;
-
 template <class Scheduler, class Sender, class... Env>
 struct on_completion_signatures {
   // on_child_receiver also supplies the target scheduler to the entire
@@ -161,7 +155,11 @@ class starts_on_sender {
 
   template <class Self, class Env>
   [[nodiscard]] static consteval auto get_completion_signatures() {
-    return detail::starts_on_completion_signatures_t<Scheduler, Sender, Env>{};
+    if constexpr (detail::scheduling_target<Scheduler, Env> &&
+                  sender_in<Sender, detail::scheduled_env_t<Scheduler, Env>>) {
+      return detail::starts_on_completion_signatures_t<Scheduler, Sender,
+                                                       Env>{};
+    }
   }
 
   template <class SchedulerArg, class SenderArg>
@@ -218,18 +216,23 @@ class starts_on_sender {
     detail::manual_lifetime<child_operation_type> child_operation_;
   };
 
+ private:
   template <class Receiver>
-    requires detail::scheduling_target<Scheduler,
-                                       detail::receiver_env_t<Receiver>>
+  static constexpr bool can_connect =
+      detail::schedules_to<operation<Receiver>, Receiver, Scheduler> &&
+      sender_to<Sender, detail::starts_on_child_receiver<operation<Receiver>,
+                                                         Receiver, Scheduler>>;
+
+ public:
+  template <class Receiver>
+    requires can_connect<Receiver>
   auto connect(Receiver receiver) && {
     return operation<Receiver>{std::move(scheduler_), std::move(sender_),
                                std::move(receiver)};
   }
 
   template <class Receiver>
-    requires std::copy_constructible<Sender> &&
-             detail::scheduling_target<Scheduler,
-                                       detail::receiver_env_t<Receiver>>
+    requires std::copy_constructible<Sender> && can_connect<Receiver>
   auto connect(Receiver receiver) const& {
     return operation<Receiver>{scheduler_, sender_, std::move(receiver)};
   }
@@ -247,7 +250,11 @@ class on_sender {
 
   template <class Self, class Env>
   [[nodiscard]] static consteval auto get_completion_signatures() {
-    return detail::on_completion_signatures_t<Scheduler, Sender, Env>{};
+    if constexpr (detail::valid_return_schedule<Env> &&
+                  sender_in<starts_on_sender<Scheduler, Sender>,
+                            detail::scheduled_env_t<Scheduler, Env>>) {
+      return detail::on_completion_signatures_t<Scheduler, Sender, Env>{};
+    }
   }
 
   template <class SchedulerArg, class SenderArg>
@@ -360,16 +367,24 @@ class on_sender {
     detail::manual_lifetime<final_operation_type> final_operation_;
   };
 
+ private:
   template <class Receiver>
-    requires detail::can_schedule_round_trip<Scheduler, Receiver>
+  static constexpr bool can_connect =
+      detail::schedules_to<operation<Receiver>, Receiver> &&
+      sender_to<
+          starts_on_sender<Scheduler, Sender>,
+          detail::on_child_receiver<operation<Receiver>, Receiver, Scheduler>>;
+
+ public:
+  template <class Receiver>
+    requires can_connect<Receiver>
   auto connect(Receiver receiver) && {
     return operation<Receiver>{std::move(scheduler_), std::move(sender_),
                                std::move(receiver)};
   }
 
   template <class Receiver>
-    requires std::copy_constructible<Sender> &&
-             detail::can_schedule_round_trip<Scheduler, Receiver>
+    requires std::copy_constructible<Sender> && can_connect<Receiver>
   auto connect(Receiver receiver) const& {
     return operation<Receiver>{scheduler_, sender_, std::move(receiver)};
   }

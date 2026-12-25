@@ -293,11 +293,13 @@ class simple_counting_scope::join_sender {
 
   template <class Self, class Env>
   [[nodiscard]] static consteval auto get_completion_signatures() {
-    using signals = detail::concat_type_lists_t<
-        detail::completion_signatures_to_type_list_t<completion_signatures>,
-        typename detail::return_schedule_errors<Env>::type>;
-    return detail::completion_signatures_from_type_list_t<
-        detail::unique_type_list_t<signals>>{};
+    if constexpr (detail::valid_return_schedule<Env>) {
+      using signals = detail::concat_type_lists_t<
+          detail::completion_signatures_to_type_list_t<completion_signatures>,
+          typename detail::return_schedule_errors<Env>::type>;
+      return detail::completion_signatures_from_type_list_t<
+          detail::unique_type_list_t<signals>>{};
+    }
   }
 
   explicit join_sender(simple_counting_scope& scope) noexcept
@@ -343,7 +345,7 @@ class simple_counting_scope::join_sender {
   };
 
   template <class Receiver>
-    requires detail::has_return_scheduler<Receiver>
+    requires detail::schedules_to<operation<Receiver>, Receiver>
   auto connect(Receiver receiver) const {
     return operation<Receiver>{*scope_, std::move(receiver)};
   }

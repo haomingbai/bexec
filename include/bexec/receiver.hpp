@@ -92,12 +92,15 @@ inline constexpr set_stopped_t set_stopped{};
  */
 struct get_env_t {
   template <class Receiver>
-  constexpr auto operator()(Receiver&& receiver) const noexcept {
-    if constexpr (requires { std::as_const(receiver).get_env(); }) {
-      return std::as_const(receiver).get_env();
-    } else {
-      return empty_env{};
-    }
+    requires requires(Receiver& receiver) { std::as_const(receiver).get_env(); }
+  constexpr auto operator()(Receiver&& receiver) const noexcept
+      -> std::decay_t<decltype(std::as_const(receiver).get_env())> {
+    return std::as_const(receiver).get_env();
+  }
+
+  template <class Receiver>
+  constexpr empty_env operator()(Receiver&&) const noexcept {
+    return {};
   }
 };
 

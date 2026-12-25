@@ -14,6 +14,7 @@
 #define BEXEC_INCLUDE_BEXEC_DETAIL_WHEN_ALL_HPP_
 
 #include <atomic>
+#include <bexec/detail/child_setup.hpp>
 #include <bexec/detail/completion_storage.hpp>
 #include <bexec/detail/config.hpp>
 #include <bexec/detail/manual_lifetime.hpp>
@@ -66,56 +67,43 @@ inline constexpr bool when_all_registration_nothrow_v =
         typename Token::template callback_type<when_all_stop_request>, Token,
         when_all_stop_request>;
 
-// Without an environment, consider only storage and final tuple assembly.
-// The environment-aware query below also accounts for registration and
-// child connection errors.
-template <class... Senders>
-struct when_all_nothrow_extraction {
-  static constexpr bool values_nothrow =
-      (all_values_nothrow_store_v<sender_completion_signatures_t<Senders>> &&
-       ...);
-  static constexpr bool errors_nothrow =
-      (all_errors_nothrow_store_v<sender_completion_signatures_t<Senders>> &&
-       ...);
-  static constexpr bool move_nothrow =
-      std::is_nothrow_move_constructible_v<when_all_values_tuple_t<Senders...>>;
-  static constexpr bool value =
-      values_nothrow && errors_nothrow && move_nothrow;
-};
+// The group stores one value tuple per child and moves the completed
+// tuples into a single value. Its children see the group's stop token.
+template <class Sender, class... Env>
+concept when_all_child =
+    valid_completion_signatures<
+        sender_completion_signatures_t<Sender, Env...>> &&
+    (sender_value_completion_count_v<Sender, Env...> <= 1U);
 
+template <class Sender, class... Env>
+inline constexpr bool when_all_storage_nothrow_v =
+    all_values_nothrow_store_v<
+        sender_completion_signatures_t<Sender, Env...>> &&
+    all_errors_nothrow_store_v<
+        sender_completion_signatures_t<Sender, Env...>> &&
+    std::is_nothrow_move_constructible_v<when_all_value_slot_t<Sender, Env...>>;
+
+// A query without an environment describes storage only. A child's
+// connection can require queries supplied later by the real receiver.
 template <class... Senders>
 inline constexpr bool when_all_nothrow_v =
-    when_all_nothrow_extraction<Senders...>::value;
+    (when_all_storage_nothrow_v<Senders> && ...);
 
-// Environment-aware extraction. `Env` is the child environment (carrying an
-// inplace_stop_token injected by when_all); `RawEnv` is the original receiver
-// environment whose stop token drives the real stop-callback construction.
+// Keep the existing exception channel for built-in stoppable environments.
+// Registration uses the original environment. Connection uses the child one.
 template <class Env, class RawEnv, class... Senders>
-struct when_all_nothrow_for_env_extraction {
-  static constexpr bool values_nothrow =
-      (all_values_nothrow_store_v<
-           sender_completion_signatures_t<Senders, Env>> &&
-       ...);
-  static constexpr bool errors_nothrow =
-      (all_errors_nothrow_store_v<
-           sender_completion_signatures_t<Senders, Env>> &&
-       ...);
-  static constexpr bool move_nothrow = std::is_nothrow_move_constructible_v<
-      when_all_values_tuple_for_env_t<Env, Senders...>>;
-  using stop_token_type = remove_cvref_t<decltype(bexec::get_stop_token(
+inline constexpr bool when_all_nothrow_for_env_v = [] {
+  using token = remove_cvref_t<decltype(bexec::get_stop_token(
       std::declval<const RawEnv&>()))>;
-  // Built-in stoppable environments have always provided an exception
-  // channel for child connect(). Preserve it even when registration itself
-  // takes the noexcept path. Custom tokens keep their own registration rules.
-  static constexpr bool value =
-      values_nothrow && errors_nothrow && move_nothrow &&
-      !is_builtin_stoppable_token_v<stop_token_type> &&
-      when_all_registration_nothrow_v<stop_token_type>;
-};
-
-template <class Env, class RawEnv, class... Senders>
-inline constexpr bool when_all_nothrow_for_env_v =
-    when_all_nothrow_for_env_extraction<Env, RawEnv, Senders...>::value;
+  if constexpr (is_builtin_stoppable_token_v<token> ||
+                !when_all_registration_nothrow_v<token>) {
+    return false;
+  } else {
+    return ((when_all_storage_nothrow_v<Senders, Env> &&
+             !throwing_child_connect<Senders, metadata_receiver<Env>>) &&
+            ...);
+  }
+}();
 
 template <class... Senders>
 using when_all_error_list_t = unique_type_list_t<concat_type_lists_t<

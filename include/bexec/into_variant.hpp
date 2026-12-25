@@ -99,6 +99,7 @@ class into_variant_sender {
       : sender_(std::forward<SenderArg>(sender)) {}
 
   template <class Receiver>
+    requires std::invocable<connect_t, Sender, wrapped_receiver<Receiver>>
   auto connect(Receiver receiver) && noexcept(noexcept(bexec::connect(
       std::move(sender_), wrapped_receiver<Receiver>{std::move(receiver)}))) {
     return bexec::connect(std::move(sender_),
@@ -106,7 +107,9 @@ class into_variant_sender {
   }
 
   template <class Receiver>
-    requires std::copy_constructible<Sender>
+    requires std::copy_constructible<Sender> &&
+             std::invocable<connect_t, const Sender&,
+                            wrapped_receiver<Receiver, const Sender&>>
   auto connect(Receiver receiver) const& noexcept(noexcept(bexec::connect(
       sender_,
       wrapped_receiver<Receiver, const Sender&>{std::move(receiver)}))) {

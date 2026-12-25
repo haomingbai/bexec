@@ -41,8 +41,7 @@ template <class... Senders>
 class when_all_sender {
   static_assert(sizeof...(Senders) != 0,
                 "when_all requires at least one sender");
-  static_assert(((detail::sender_value_completion_count_v<Senders> <= 1U) &&
-                 ...),
+  static_assert((detail::when_all_child<Senders> && ...),
                 "when_all requires each child sender to have at most one "
                 "value completion; use when_all_with_variant for multiple "
                 "value alternatives");
@@ -58,8 +57,10 @@ class when_all_sender {
   template <class Self, class Env>
   [[nodiscard]] static consteval auto get_completion_signatures() {
     using child_env = env_with_stop_token<Env>;
-    return detail::when_all_completion_signatures_for_env_t<child_env, Env,
-                                                            Senders...>{};
+    if constexpr ((detail::when_all_child<Senders, child_env> && ...)) {
+      return detail::when_all_completion_signatures_for_env_t<child_env, Env,
+                                                              Senders...>{};
+    }
   }
 
   explicit when_all_sender(Senders... senders)
@@ -67,11 +68,6 @@ class when_all_sender {
 
   template <class Receiver>
   class operation {
-    // Registration failure and final delivery move the receiver on a
-    // noexcept path. A failed move would leave no receiver for set_error.
-    static_assert(std::is_nothrow_move_constructible_v<Receiver>,
-                  "when_all requires a nothrow-move-constructible receiver");
-
    public:
     using sender_tuple = std::tuple<Senders...>;
     using receiver_env = detail::receiver_env_t<Receiver>;
@@ -149,13 +145,23 @@ class when_all_sender {
     operation_tuple operations_;
   };
 
+ private:
+  // Registration failure and final delivery move the receiver on a
+  // noexcept path. Reject a throwing move before instantiating the state.
   template <class Receiver>
+  static constexpr bool can_connect =
+      std::is_nothrow_move_constructible_v<Receiver> &&
+      sender_in<when_all_sender, detail::receiver_env_t<Receiver>>;
+
+ public:
+  template <class Receiver>
+    requires can_connect<Receiver>
   auto connect(Receiver receiver) && {
     return operation<Receiver>{std::move(senders_), std::move(receiver)};
   }
 
   template <class Receiver>
-    requires((std::copy_constructible<Senders> && ...))
+    requires can_connect<Receiver> && (std::copy_constructible<Senders> && ...)
   auto connect(Receiver receiver) const& {
     return operation<Receiver>{senders_, std::move(receiver)};
   }
@@ -171,9 +177,7 @@ struct when_all_t {
   template <sender... Senders>
     requires(
         sizeof...(Senders) != 0 &&
-        ((detail::sender_value_completion_count_v<
-              detail::remove_cvref_t<Senders>> <= 1U) &&
-         ...) &&
+        (detail::when_all_child<detail::remove_cvref_t<Senders>> && ...) &&
         (std::constructible_from<detail::remove_cvref_t<Senders>, Senders> &&
          ...))
   [[nodiscard]] auto operator()(Senders&&... senders) const {

@@ -13,8 +13,10 @@
 
 #include <bexec/env.hpp>
 #include <bexec/sender.hpp>
+#include <concepts>
 #include <exception>
 #include <functional>
+#include <type_traits>
 #include <utility>
 
 namespace bexec::detail {
@@ -37,6 +39,13 @@ struct metadata_receiver {
   }
   [[noreturn]] void set_stopped() noexcept { std::terminate(); }
 };
+
+// A metadata-only sender has no connection to inspect. The operation
+// still checks the actual receiver when the sender is connected.
+template <class Sender, class ChildReceiver>
+concept throwing_child_connect =
+    std::invocable<connect_t, Sender, ChildReceiver> &&
+    !std::is_nothrow_invocable_v<connect_t, Sender, ChildReceiver>;
 
 template <class Fn, class ChildReceiver, class... Args>
 concept nothrow_child_setup = requires {

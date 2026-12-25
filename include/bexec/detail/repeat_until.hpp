@@ -62,15 +62,10 @@ struct repeat_until_traits {
   using child_errors = sender_stored_error_types_t<sender_type, Env...>;
   using probe = repeat_until_child_receiver<Factory, Predicate,
                                             metadata_receiver<Env...>>;
-  // A metadata-only sender has no connection to inspect. The real
-  // connection below checks any receiver-specific exception specification.
-  static constexpr bool throwing_connect =
-      std::invocable<connect_t, sender_type, probe> &&
-      !std::is_nothrow_invocable_v<connect_t, sender_type, probe>;
   static constexpr bool need_exception_ptr =
       !(errors_nothrow && values_nothrow && predicate_nothrow &&
         factory_nothrow) ||
-      (throwing_connect &&
+      (throwing_child_connect<sender_type, probe> &&
        !type_list_contains_v<std::exception_ptr, child_errors>);
 
   using errors = unique_type_list_t<concat_type_lists_t<

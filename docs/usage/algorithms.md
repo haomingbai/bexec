@@ -74,11 +74,16 @@ environment. For example, `when_all(just(1))` with an empty environment
 only calls `set_value(int)`.
 
 If registering the downstream stop callback throws, no children start and the
-receiver gets `set_error(std::exception_ptr)`. With `inplace_stop_token` or a
-scope's combined token, the group retains that error channel for child
-`connect` failures even when callback registration is nonthrowing. In
-particular, this lets `sync_wait` run nested groups and third-party senders
-whose `connect` can throw.
+receiver gets `set_error(std::exception_ptr)`. A failed child connection
+counts as one arrival. The remaining children still start and can observe
+the group's stop request.
+
+A metadata query without an environment describes storage. The environment
+query also checks registration and the child connection. It supplies the
+group's stop token to the child and includes `set_error(std::exception_ptr)`
+when `connect` can throw, even with an empty downstream environment.
+`inplace_stop_token` and the scope's combined token retain that channel
+regardless of registration and connection.
 
 Children may [query the same receiver concurrently](environments.md#concurrent-queries).
 
@@ -99,15 +104,14 @@ auto s = bexec::when_all_with_variant(maybe_int_or_string(), bexec::just(3));
 
 `when_all()` and `when_all_with_variant()` with zero senders are ill-formed.
 
-When the group's error set in the receiver environment omits
-`std::exception_ptr`, each child's `connect` must be `noexcept` (see
-[concepts-and-metadata.md](concepts-and-metadata.md) for the compile-time
-noexcept extraction rules). A child that violates this is rejected by a
-`static_assert` at connect time; either declare the child's `connect`
-(conditionally) `noexcept`, or give the child an explicit
-`set_error_t(std::exception_ptr)` signature. The downstream receiver must
-also be nothrow move-constructible, which is enforced by a `static_assert` on
-the operation state.
+The single-value restriction also applies in the child environment. If the
+environment introduces extra alternatives, `sender_in` is false for the
+plain group. Use `when_all_with_variant` for those children.
+
+A child whose `connect` depends on the exact receiver type must still
+connect without throwing if the group's error set omits `std::exception_ptr`.
+The downstream receiver must be nothrow move-constructible. A receiver with
+a potentially throwing move fails the `sender_to` check.
 
 ## `repeat_until`
 

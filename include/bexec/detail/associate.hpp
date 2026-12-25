@@ -241,18 +241,21 @@ class associated_sender {
 
   template <class Self, class Env>
   [[nodiscard]] static consteval auto get_completion_signatures() {
-    return associated_completion_signatures_t<
-        bexec::completion_signatures_of_t<wrapped_sender_type, Env>>{};
+    if constexpr (sender_in<wrapped_sender_type, Env>) {
+      return associated_completion_signatures_t<
+          bexec::completion_signatures_of_t<wrapped_sender_type, Env>>{};
+    }
   }
 
-  explicit associated_sender(data_type data) : data_(std::move(data)) {}
+  associated_sender(Token token, Sender&& sender)
+      : data_(std::move(token), std::forward<Sender>(sender)) {}
 
   associated_sender(const associated_sender&)
     requires std::copy_constructible<data_type>
   = default;
 
   associated_sender& operator=(const associated_sender&) = delete;
-  associated_sender(associated_sender&&) noexcept = default;
+  associated_sender(associated_sender&&) = default;
   associated_sender& operator=(associated_sender&&) = delete;
 
   template <class Receiver>
@@ -263,16 +266,19 @@ class associated_sender {
         std::declval<wrapped_sender_type>(), std::declval<child_receiver>()));
 
    public:
-    operation(data_type data, Receiver receiver)
-        : association_(data.release_association()),
-          receiver_(std::move(receiver)) {
-      if (data.has_sender()) {
-        child_.emplace_from([this, &data]() -> child_operation_type {
-          return bexec::connect(data.release_sender(),
-                                child_receiver{receiver_});
-        });
-        data.reset_sender();
-      }
+    operation(data_type&& data, Receiver&& receiver)
+        : receiver_(std::move(receiver)) {
+      if (!data.has_sender()) return;
+      association_ = data.release_association();
+      // Connect the stored sender directly. Even when connect throws, drop
+      // it before unwinding the association and allowing a join to finish.
+      struct consume_sender {
+        data_type& data;
+        ~consume_sender() { data.reset_sender(); }
+      } consume{data};
+      child_.emplace_from([this, &data]() -> child_operation_type {
+        return bexec::connect(data.release_sender(), child_receiver{receiver_});
+      });
     }
 
     operation(const operation&) = delete;
@@ -295,12 +301,14 @@ class associated_sender {
   };
 
   template <class Receiver>
+    requires sender_to<wrapped_sender_type, receiver_ref<Receiver>>
   auto connect(Receiver receiver) && {
     return operation<Receiver>{std::move(data_), std::move(receiver)};
   }
 
   template <class Receiver>
-    requires std::copy_constructible<data_type>
+    requires std::copy_constructible<data_type> &&
+             sender_to<wrapped_sender_type, receiver_ref<Receiver>>
   auto connect(Receiver receiver) const& {
     return operation<Receiver>{data_type{data_}, std::move(receiver)};
   }
@@ -311,12 +319,8 @@ class associated_sender {
 
 template <class Token, class Sender>
 auto make_associated_sender(Token token, Sender&& sender) {
-  using token_type = remove_cvref_t<Token>;
-  using sender_type = Sender;
-  using data_type = associate_data<token_type, sender_type>;
-
-  return associated_sender<token_type, sender_type>{
-      data_type{std::move(token), std::forward<Sender>(sender)}};
+  return associated_sender<Token, Sender>{std::move(token),
+                                          std::forward<Sender>(sender)};
 }
 
 template <class Signature>

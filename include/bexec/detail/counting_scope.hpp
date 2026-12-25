@@ -77,13 +77,21 @@ class scope_stop_sender {
     // Match scope_stop_receiver::get_env(). Registering with the combined
     // token can add an error even if the original token alone cannot.
     using child_env = env_with_scope_stop_token<remove_cvref_t<Env>>;
-    return bexec::completion_signatures_of_t<Sender, child_env>{};
+    using upstream = adaptor_upstream_t<Self, Sender>;
+    if constexpr (sender_in<upstream, child_env>) {
+      return bexec::completion_signatures_of_t<upstream, child_env>{};
+    }
   }
 
-  scope_stop_sender(Sender sender, inplace_stop_token scope_token)
-      : sender_(std::move(sender)), scope_token_(std::move(scope_token)) {}
+  template <class Arg>
+    requires std::constructible_from<Sender, Arg>
+  scope_stop_sender(Arg&& sender, inplace_stop_token scope_token) noexcept(
+      std::is_nothrow_constructible_v<Sender, Arg>)
+      : sender_(std::forward<Arg>(sender)),
+        scope_token_(std::move(scope_token)) {}
 
   template <class Receiver>
+    requires sender_to<Sender, scope_stop_receiver<Receiver>>
   auto connect(Receiver receiver) && {
     return bexec::connect(
         std::move(sender_),
@@ -91,7 +99,7 @@ class scope_stop_sender {
   }
 
   template <class Receiver>
-    requires std::copy_constructible<Sender>
+    requires sender_to<const Sender&, scope_stop_receiver<Receiver>>
   auto connect(Receiver receiver) const& {
     return bexec::connect(sender_, scope_stop_receiver<Receiver>{
                                        std::move(receiver), scope_token_});

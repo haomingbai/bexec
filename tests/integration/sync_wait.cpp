@@ -10,6 +10,7 @@
 
 #include <bexec/into_variant.hpp>
 #include <bexec/just.hpp>
+#include <bexec/let.hpp>
 #include <bexec/on.hpp>
 #include <bexec/repeat_until.hpp>
 #include <bexec/sync_wait.hpp>
@@ -63,6 +64,17 @@ TEST(integration, sync_wait_drives_receiver_scheduler) {
       bexec::then([](int lhs, int rhs) { return lhs + rhs - 20; }));
   ASSERT_TRUE(composed.has_value());
   EXPECT_EQ(std::get<0>(*composed), 42);
+}
+
+TEST(integration, sync_wait_supplies_the_scheduler_for_deferred_connections) {
+  auto make = []() noexcept { return receiver_scheduler_sender{}; };
+  auto check = [](auto work) {
+    auto result = bexec::this_thread::sync_wait(std::move(work));
+    ASSERT_TRUE(result);
+    EXPECT_EQ(std::get<0>(*result), 42);
+  };
+  check(bexec::let_value(bexec::just(), make));
+  check(bexec::repeat_until(make, []() noexcept { return true; }));
 }
 
 TEST(integration, sync_wait_preserves_environment_specific_values) {

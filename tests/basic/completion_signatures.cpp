@@ -20,6 +20,7 @@
 #include <bexec/operation_state.hpp>
 #include <bexec/query.hpp>
 #include <bexec/receiver.hpp>
+#include <bexec/repeat_until.hpp>
 #include <bexec/sender.hpp>
 #include <bexec/then.hpp>
 #include <bexec/when_all.hpp>
@@ -171,6 +172,19 @@ TEST(basic, adaptor_constraints_follow_the_receiver_environment) {
   static_assert(bexec::sender_in<chained>);
   static_assert(!bexec::sender_in<transformed, flag_env>);
   static_assert(!bexec::sender_in<chained, flag_env>);
+}
+
+TEST(basic, group_metadata_does_not_require_a_connectable_adaptor) {
+  auto check = []<class Sender>(Sender sender) {
+    static_assert(
+        bexec::sender_in<decltype(bexec::when_all(std::move(sender)))>);
+    static_assert(!bexec::sender_to<Sender, good_receiver>);
+  };
+  auto metadata = []() noexcept { return env_dependent_sender{}; };
+  check(bexec::then(metadata(), []() noexcept {}));
+  check(bexec::let_value(metadata(), []() noexcept { return bexec::just(); }));
+  check(bexec::let_value(bexec::just(), metadata));
+  check(bexec::repeat_until(metadata, []() noexcept { return true; }));
 }
 
 TEST(basic, completion_signature_contracts) {

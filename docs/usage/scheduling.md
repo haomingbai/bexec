@@ -116,6 +116,14 @@ Calling `schedule` directly preserves the scheduler's own signature.
 The adaptor checks the step's value types in the receiving environment.
 Other payload types are unsupported.
 
+`sender_in` checks the signatures of the scheduling step and the child in
+their respective environments. For `on` and a counting scope's `join()`,
+a signature query can omit the return scheduler. If the environment
+provides one, its schedule sender must also follow this protocol.
+`sender_to` additionally requires every step to connect to its actual
+receiver. A sender with signatures alone can participate in a signature
+query but cannot start a scheduling step.
+
 Scheduler handles and environments must be safe to copy and move without
 throwing when answering `get_env` and scheduler queries. These queries are
 `noexcept`. Creating or connecting a schedule sender may throw. The active

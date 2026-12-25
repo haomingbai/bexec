@@ -819,6 +819,43 @@ TEST(basic, counting_scope_spawn_waits_for_start_before_releasing_state) {
   EXPECT_EQ(state->signal, signal_kind::value);
 }
 
+TEST(basic, associate_connects_an_lvalue_child_without_moving_it) {
+  auto check = []<class Scope>() {
+    Scope scope;
+    const direct_connect_sender child;
+    {
+      auto work = bexec::associate(child, scope.get_token());
+      any_receiver out;
+      {
+        auto op = bexec::connect(std::as_const(work), out);
+        bexec::start(op);
+        EXPECT_EQ(out.state->int_value, 42);
+      }
+      out.state->int_value = 0;
+      auto op = bexec::connect(std::move(work), out);
+      bexec::start(op);
+      EXPECT_EQ(out.state->int_value, 42);
+    }
+    EXPECT_TRUE(bexec::this_thread::sync_wait(scope.join()));
+  };
+  EXPECT_NO_THROW(check.template operator()<bexec::simple_counting_scope>());
+  EXPECT_NO_THROW(check.template operator()<bexec::counting_scope>());
+}
+
+TEST(basic, failed_associated_connection_releases_the_scope) {
+  bexec::counting_scope scope;
+  auto work = bexec::associate(throwing_connect_sender{}, scope.get_token());
+  EXPECT_THROW((void)bexec::connect(std::move(work), any_receiver{}),
+               std::runtime_error);
+
+  bexec::run_loop loop;
+  env_receiver<scheduler_env> out;
+  out.env = scheduler_env{loop.get_scheduler()};
+  auto join = bexec::connect(scope.join(), out);
+  bexec::start(join);
+  EXPECT_EQ(out.state->signal, signal_kind::value);
+}
+
 TEST(basic, counting_scope_associate_marks_sender_and_reports_rejection) {
   {
     bexec::simple_counting_scope scope;

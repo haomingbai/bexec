@@ -148,24 +148,26 @@ constexpr bool can_stop_env = bexec::sends_stopped<MySender, MyEnv>;
 
 ### Compile-Time `noexcept` Extraction
 
-Adaptors analyze at the type level whether any completion path can throw, and
-omit `set_error_t(std::exception_ptr)` from their completion signatures when
-no throwing source exists:
+Adaptors include `set_error_t(std::exception_ptr)` when an operation
+can throw during storage, invocation or child setup. The checks follow
+the expressions that each adaptor uses. For example, `into_variant`
+constructs the selected tuple in place. A nonthrowing tuple constructor
+is sufficient even if moving the completed tuple could throw.
 
-- value and error storage: argument types must be nothrow-constructible into
-  their stored (decayed) form;
-- user callables (`then`/`let` functions, the `repeat_until` predicate and
-  factory): must be nothrow-invocable;
-- `into_variant`: each value tuple must load into the result variant through
-  its conditionally `noexcept` converting constructor.
+`completion_signatures_of_t<S>` describes a sender before a receiver
+environment is known. At that point `let_*`, `repeat_until` and `when_all`
+can check factory calls and storage. They defer checking the child
+connection because the child may need a scheduler supplied by `sync_wait`.
 
-Completion signatures depend on the environment but do not name the
-downstream receiver. The `let_*` adaptors check the child connection using a
-receiver reference with that environment. If this check fails or the call
-can throw, the adaptor adds `std::exception_ptr`. When the final signatures
-omit that channel, the actual child connection must also be nonthrowing.
-See [algorithms.md](algorithms.md) for the corresponding requirements of
-`when_all` and `repeat_until`.
+`completion_signatures_of_t<S, empty_env>` explicitly supplies an environment.
+So do `error_types_of_t<S>` and `sender_in<S>` through their default argument.
+In these queries a potentially throwing child connection contributes an
+exception channel. The actual connection must also be nonthrowing whenever
+the declared signatures omit that channel.
+
+A sender with only metadata can participate in signature queries. Use
+`sender_to<S, R>` to check whether an adaptor can connect to a receiver.
+See [algorithms.md](algorithms.md) for group and loop requirements.
 
 ### The `completion_signatures` Type
 

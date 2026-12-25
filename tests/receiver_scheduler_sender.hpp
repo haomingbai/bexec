@@ -26,7 +26,8 @@ namespace bexec_tests {
 class receiver_scheduler_sender {
  public:
   using completion_signatures =
-      bexec::completion_signatures<bexec::set_value_t(int)>;
+      bexec::completion_signatures<bexec::set_value_t(int),
+                                   bexec::set_stopped_t()>;
 
   template <class Receiver>
   class operation {

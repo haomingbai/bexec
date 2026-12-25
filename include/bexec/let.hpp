@@ -59,6 +59,7 @@ class let_sender {
         fn_(std::forward<FnArg>(fn)) {}
 
   template <class Receiver>
+    requires detail::let_connections<Tag, Sender, Fn, Receiver>::valid
   auto connect(Receiver receiver) && noexcept(
       noexcept(detail::let_operation<Tag, Sender, Fn, Receiver>{
           std::move(sender_), std::move(fn_), std::move(receiver)})) {
@@ -67,7 +68,8 @@ class let_sender {
   }
 
   template <class Receiver>
-    requires std::copy_constructible<Sender> && std::copy_constructible<Fn>
+    requires std::copy_constructible<Sender> && std::copy_constructible<Fn> &&
+             detail::let_connections<Tag, const Sender&, Fn, Receiver>::valid
   auto connect(Receiver receiver) const& noexcept(
       noexcept(detail::let_operation<Tag, const Sender&, Fn, Receiver>{
           sender_, fn_, std::move(receiver)})) {

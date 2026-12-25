@@ -91,8 +91,13 @@ TEST(basic, let_declares_child_setup_errors_for_nothrow_factories) {
   auto check = []<class Work>(Work work) {
     using errors = bexec::error_types_of_t<Work>;
     static_assert(std::same_as<errors, std::variant<std::exception_ptr>>);
+    // A connection can only be inspected in a specified environment.
     static_assert(bexec::completion_signatures_of_t<Work>::template count_of<
-                      bexec::set_error_t>() == 1);
+                      bexec::set_error_t>() == 0);
+    static_assert(
+        bexec::completion_signatures_of_t<
+            Work, bexec::empty_env>::template count_of<bexec::set_error_t>() ==
+        1);
     any_receiver out;
     auto op = bexec::connect(std::move(work), out);
     bexec::start(op);

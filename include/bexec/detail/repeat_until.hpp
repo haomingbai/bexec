@@ -65,7 +65,7 @@ struct repeat_until_traits {
   static constexpr bool need_exception_ptr =
       !(errors_nothrow && values_nothrow && predicate_nothrow &&
         factory_nothrow) ||
-      (throwing_child_connect<sender_type, probe> &&
+      (throwing_child_connect<sender_type, probe, Env...> &&
        !type_list_contains_v<std::exception_ptr, child_errors>);
 
   using errors = unique_type_list_t<concat_type_lists_t<

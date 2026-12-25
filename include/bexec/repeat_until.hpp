@@ -52,8 +52,10 @@ class repeat_until_sender {
 
   template <class Self, class Env>
   [[nodiscard]] static consteval auto get_completion_signatures() {
-    return typename detail::repeat_until_traits<Factory, Predicate,
-                                                Env>::completion_signatures{};
+    if constexpr (sender_in<sender_type, Env>) {
+      return typename detail::repeat_until_traits<Factory, Predicate,
+                                                  Env>::completion_signatures{};
+    }
   }
 
   template <class F, class P>
@@ -65,7 +67,15 @@ class repeat_until_sender {
       : factory_(std::forward<F>(factory)),
         predicate_(std::forward<P>(predicate)) {}
 
+ private:
   template <class Receiver>
+  static constexpr bool can_connect = std::invocable<
+      connect_t, sender_type,
+      detail::repeat_until_child_receiver<Factory, Predicate, Receiver>>;
+
+ public:
+  template <class Receiver>
+    requires can_connect<Receiver>
   auto connect(Receiver receiver) && noexcept(
       noexcept(detail::repeat_until_operation<Factory, Predicate, Receiver>{
           std::move(factory_), std::move(predicate_), std::move(receiver)})) {
@@ -74,7 +84,7 @@ class repeat_until_sender {
   }
 
   template <class Receiver>
-    requires std::copy_constructible<Factory> &&
+    requires can_connect<Receiver> && std::copy_constructible<Factory> &&
              std::copy_constructible<Predicate>
   auto connect(Receiver receiver) const& noexcept(
       noexcept(detail::repeat_until_operation<Factory, Predicate, Receiver>{

@@ -100,7 +100,7 @@ inline constexpr bool when_all_nothrow_for_env_v = [] {
     return false;
   } else {
     return ((when_all_storage_nothrow_v<Senders, Env> &&
-             !throwing_child_connect<Senders, metadata_receiver<Env>>) &&
+             !throwing_child_connect<Senders, metadata_receiver<Env>, Env>) &&
             ...);
   }
 }();

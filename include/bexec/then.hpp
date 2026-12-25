@@ -62,6 +62,7 @@ class completion_adaptor_sender {
         fn_(std::forward<FnArg>(fn)) {}
 
   template <class Receiver>
+    requires std::invocable<connect_t, Sender, wrapped_receiver<Receiver>>
   auto connect(Receiver receiver) && noexcept(noexcept(bexec::connect(
       std::move(sender_),
       wrapped_receiver<Receiver>{std::move(receiver), std::move(fn_)}))) {
@@ -71,7 +72,9 @@ class completion_adaptor_sender {
   }
 
   template <class Receiver>
-    requires std::copy_constructible<Sender> && std::copy_constructible<Fn>
+    requires std::copy_constructible<Sender> && std::copy_constructible<Fn> &&
+             std::invocable<connect_t, const Sender&,
+                            wrapped_receiver<Receiver>>
   auto connect(Receiver receiver) const& noexcept(noexcept(bexec::connect(
       sender_, wrapped_receiver<Receiver>{std::move(receiver), fn_}))) {
     return bexec::connect(sender_,

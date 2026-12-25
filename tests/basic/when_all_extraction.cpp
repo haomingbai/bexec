@@ -154,7 +154,7 @@ struct throwing_stop_env {
 // Receiver whose move construction throws. The receiver concept only requires
 // move_constructible, so this satisfies bexec::receiver yet would terminate in
 // when_all's noexcept registration failure and delivery paths. when_all
-// rejects it via an operation-level static_assert; these assertions pin the
+// rejects it at the connect boundary. These assertions pin the
 // fact that the receiver concept alone does not guarantee a nothrow move.
 struct throwing_move_receiver {
   std::shared_ptr<shared_state> state = std::make_shared<shared_state>();
@@ -281,6 +281,23 @@ static_assert(
         wa_e1, bexec::empty_env>::template count_of<bexec::set_error_t>() == 0,
     "E1: never-stop env must extract");
 
+static_assert(!bexec::sender_to<wa_e1, throwing_move_receiver>);
+
+struct env_choice {
+  using completion_signatures =
+      bexec::completion_signatures<bexec::set_value_t(int)>;
+
+  template <class Self, class Env>
+  static consteval auto get_completion_signatures() {
+    return bexec::completion_signatures<bexec::set_value_t(int),
+                                        bexec::set_value_t(bool)>{};
+  }
+};
+
+static_assert(!bexec::sender_in<decltype(bexec::when_all(env_choice{}))>);
+static_assert(
+    bexec::sender_in<decltype(bexec::when_all_with_variant(env_choice{}))>);
+
 // E2 (throwing): a stop token whose callback construction throws must keep
 // exception_ptr in the environment-aware completion signatures.
 using wa_e2 = decltype(bexec::when_all(bexec::just(1), bexec::just(2)));
@@ -308,6 +325,22 @@ struct failed_connection {
     throw std::runtime_error("child connect");
   }
 };
+
+TEST(basic, when_all_reports_a_throwing_connection_in_an_empty_environment) {
+  auto group = bexec::when_all(failed_connection{}, bexec::just(1));
+  static_assert(std::same_as<bexec::error_types_of_t<decltype(group)>,
+                             std::variant<std::exception_ptr>>);
+  struct receiver {
+    std::exception_ptr& failure;
+    void set_value(int) noexcept { ADD_FAILURE(); }
+    void set_error(std::exception_ptr error) noexcept { failure = error; }
+  };
+  std::exception_ptr failure;
+  auto op = bexec::connect(std::move(group), receiver{failure});
+  bexec::start(op);
+  ASSERT_TRUE(failure);
+  EXPECT_THROW(std::rethrow_exception(failure), std::runtime_error);
+}
 
 TEST(basic, when_all_preserves_connect_errors_with_nothrow_registration) {
   using group = decltype(bexec::when_all(failed_connection{}));

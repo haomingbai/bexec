@@ -172,13 +172,19 @@ TEST(basic, adaptor_constraints_follow_the_receiver_environment) {
   static_assert(bexec::sender_in<chained>);
   static_assert(!bexec::sender_in<transformed, flag_env>);
   static_assert(!bexec::sender_in<chained, flag_env>);
+  using variant = decltype(bexec::into_variant(std::declval<transformed>()));
+  using group =
+      decltype(bexec::when_all_with_variant(std::declval<transformed>()));
+  static_assert(!bexec::sender_in<variant, flag_env>);
+  static_assert(!bexec::sender_in<group, flag_env>);
 }
 
 TEST(basic, group_metadata_does_not_require_a_connectable_adaptor) {
   auto check = []<class Sender>(Sender sender) {
-    static_assert(
-        bexec::sender_in<decltype(bexec::when_all(std::move(sender)))>);
+    using group = decltype(bexec::when_all(std::move(sender)));
+    static_assert(bexec::sender_in<group>);
     static_assert(!bexec::sender_to<Sender, good_receiver>);
+    static_assert(!bexec::sender_to<group, good_receiver>);
   };
   auto metadata = []() noexcept { return env_dependent_sender{}; };
   check(bexec::then(metadata(), []() noexcept {}));

@@ -16,7 +16,6 @@
 #include <atomic>
 #include <bexec/detail/child_setup.hpp>
 #include <bexec/detail/completion_storage.hpp>
-#include <bexec/detail/config.hpp>
 #include <bexec/detail/manual_lifetime.hpp>
 #include <bexec/detail/type_traits.hpp>
 #include <bexec/env.hpp>
@@ -31,6 +30,51 @@
 #include <variant>
 
 namespace bexec::detail {
+
+template <class... Tuples>
+using tuple_cat_type_t = decltype(std::tuple_cat(std::declval<Tuples>()...));
+
+template <bool AllSingle, class... Senders>
+struct when_all_value_signature_list_impl {
+  using type = type_list<>;
+};
+
+template <class... Senders>
+struct when_all_value_signature_list_impl<true, Senders...> {
+  using type = type_list<set_value_signature_from_tuple_t<
+      tuple_cat_type_t<sender_single_value_tuple_t<Senders>...>>>;
+};
+
+template <class... Senders>
+struct when_all_value_signature_list
+    : when_all_value_signature_list_impl<
+          (sender_has_single_value_completion_v<Senders> && ...), Senders...> {
+};
+
+template <class... Senders>
+using when_all_value_signature_list_t =
+    typename when_all_value_signature_list<Senders...>::type;
+
+template <bool AllSingle, class Env, class... Senders>
+struct when_all_value_signature_list_for_env_impl {
+  using type = type_list<>;
+};
+
+template <class Env, class... Senders>
+struct when_all_value_signature_list_for_env_impl<true, Env, Senders...> {
+  using type = type_list<set_value_signature_from_tuple_t<
+      tuple_cat_type_t<sender_single_value_tuple_t<Senders, Env>...>>>;
+};
+
+template <class Env, class... Senders>
+struct when_all_value_signature_list_for_env
+    : when_all_value_signature_list_for_env_impl<
+          (sender_has_single_value_completion_v<Senders, Env> && ...), Env,
+          Senders...> {};
+
+template <class Env, class... Senders>
+using when_all_value_signature_list_for_env_t =
+    typename when_all_value_signature_list_for_env<Env, Senders...>::type;
 
 template <class Sender, bool HasValue, class... Env>
 struct when_all_value_slot_impl {
@@ -93,7 +137,7 @@ inline constexpr bool when_all_nothrow_v =
 // Registration uses the original environment. Connection uses the child one.
 template <class Env, class RawEnv, class... Senders>
 inline constexpr bool when_all_nothrow_for_env_v = [] {
-  using token = remove_cvref_t<decltype(bexec::get_stop_token(
+  using token = std::remove_cvref_t<decltype(bexec::get_stop_token(
       std::declval<const RawEnv&>()))>;
   if constexpr (is_builtin_stoppable_token_v<token> ||
                 !when_all_registration_nothrow_v<token>) {
@@ -176,7 +220,7 @@ struct when_all_state {
   enum class terminal_kind { none, error, stopped };
   using on_stop_request = when_all_stop_request;
 
-  using stop_token_type = remove_cvref_t<decltype(bexec::get_stop_token(
+  using stop_token_type = std::remove_cvref_t<decltype(bexec::get_stop_token(
       bexec::get_env(std::declval<Receiver&>())))>;
   using on_stop_callback_type =
       typename stop_token_type::template callback_type<on_stop_request>;

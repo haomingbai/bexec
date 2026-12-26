@@ -21,7 +21,6 @@
 #include <bexec/completion_signatures.hpp>
 #include <bexec/detail/child_setup.hpp>
 #include <bexec/detail/completion_storage.hpp>
-#include <bexec/detail/config.hpp>
 #include <bexec/detail/manual_lifetime.hpp>
 #include <bexec/detail/type_traits.hpp>
 #include <bexec/operation_state.hpp>

@@ -30,8 +30,8 @@ associate/disassociate hot path shrinks to one RMW each.
 This section specifies the packed-atomic concurrency protocol completely, so
 that `include/bexec/counting_scope.hpp` can be rewritten from it alone. The
 public API (`simple_counting_scope`, `association`, `token`, `join_sender`,
-`counting_scope`, `spawn`, `spawn_future`) does not change — only the internal
-representation and algorithms.
+`counting_scope`, `spawn`, `spawn_future`) is kept separate from this packed
+representation. Association release is owned by RAII `association` objects.
 
 ## Packed state word
 
@@ -209,7 +209,7 @@ nothing to undo.
 
 ### `disassociate`
 
-Called by `association::reset()` and `token::disassociate()`. Precondition:
+Called by `association::reset()`. Precondition:
 count > 0. The decrement and the joined transition are decided **inside one
 CAS**: if the decrement reaches zero while a join is running, the word becomes
 exactly `closed_bit` (joined), dropping `join_needed_bit` and
@@ -634,7 +634,7 @@ for bexec, referencing the algorithm by location.
 1. **Naming and style.** `word_` / `closed_bit` / `join_needed_bit` /
    `join_running_bit` / `count_of` / `state_of` / `make_word` instead of
    stdexec's `__bits_` / `__closed` / `__join_needed` / `__join_running` /
-   `__count` / `__state` / `__make_bits`: bexec uses Google-style names and
+   `__count` / `__state` / `__make_bits`: bexec uses descriptive names and
    avoids reserved double-underscore identifiers.
 2. **Destructor leniency.** stdexec (and the C++26 contract it cites)
    terminates unless the word is exactly `0` or `closed_bit`, i.e. a drained

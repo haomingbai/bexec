@@ -33,7 +33,34 @@
 #include "test_support.hpp"
 
 namespace bexec_tests {
+
+TEST(basic, associated_child_forwards_stopped_and_releases_on_destruction) {
+  bexec::simple_counting_scope scope;
+  auto associate = bexec::associate(scope.get_token());
+  {
+    auto child = bexec::just_stopped() | associate;
+    EXPECT_FALSE(bexec::this_thread::sync_wait(std::move(child)));
+  }
+  EXPECT_TRUE(bexec::this_thread::sync_wait(scope.join()));
+}
+
 namespace {
+
+template <class Token>
+concept can_release_unowned_association =
+    requires(Token token) { token.disassociate(); };
+
+static_assert(
+    !can_release_unowned_association<bexec::simple_counting_scope::token>);
+static_assert(!can_release_unowned_association<bexec::counting_scope::token>);
+
+using integer_future = decltype(bexec::spawn_future(
+    bexec::just(1), std::declval<bexec::simple_counting_scope::token>()));
+struct incomplete_receiver {
+  void set_value(int) noexcept {}
+};
+static_assert(
+    !std::invocable<bexec::connect_t, integer_future, incomplete_receiver>);
 
 struct scheduler_env {
   bexec::run_loop::scheduler scheduler;
@@ -1246,6 +1273,18 @@ TEST(basic, two_already_stopped_tokens_invoke_the_callback_once) {
   decltype(token)::callback_type<decltype(callback)> registration{token,
                                                                   callback};
   EXPECT_EQ(calls, 1);
+}
+
+TEST(basic, empty_and_closed_associations_cannot_extend_the_scope) {
+  bexec::counting_scope scope;
+  auto first = scope.get_token().try_associate();
+  auto second = first.try_associate();
+  ASSERT_TRUE(second);
+  auto owner = std::move(second);
+  EXPECT_FALSE(second.try_associate());
+  scope.close();
+  EXPECT_FALSE(first.try_associate());
+  EXPECT_FALSE(owner.try_associate());
 }
 
 }  // namespace bexec_tests

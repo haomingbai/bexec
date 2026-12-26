@@ -16,10 +16,11 @@
 #include <atomic>
 #include <bexec/associate.hpp>
 #include <bexec/completion_signatures.hpp>
-#include <bexec/detail/config.hpp>
 #include <bexec/detail/counting_scope.hpp>
 #include <bexec/detail/manual_lifetime.hpp>
 #include <bexec/detail/schedule.hpp>
+#include <bexec/detail/spawn.hpp>
+#include <bexec/detail/spawn_future.hpp>
 #include <bexec/detail/type_traits.hpp>
 #include <bexec/env.hpp>
 #include <bexec/operation_state.hpp>
@@ -273,11 +274,6 @@ class simple_counting_scope::token {
     return std::forward<Sender>(sender);
   }
 
-  void disassociate() noexcept {
-    assert(scope_ != nullptr);
-    scope_->disassociate();
-  }
-
  private:
   friend class simple_counting_scope;
 
@@ -399,9 +395,6 @@ class counting_scope::association {
   }
 
   [[nodiscard]] association try_associate() const noexcept {
-    if (!association_) {
-      return {};
-    }
     return association{association_.try_associate()};
   }
 
@@ -422,12 +415,10 @@ class counting_scope::token {
     return association{scope_token_.try_associate()};
   }
 
-  void disassociate() noexcept { scope_token_.disassociate(); }
-
   template <bexec::sender Sender>
   [[nodiscard]] auto wrap(Sender&& sender) const noexcept(
-      std::is_nothrow_constructible_v<detail::remove_cvref_t<Sender>, Sender>) {
-    return detail::scope_stop_sender<detail::remove_cvref_t<Sender>>{
+      std::is_nothrow_constructible_v<std::remove_cvref_t<Sender>, Sender>) {
+    return detail::scope_stop_sender<std::remove_cvref_t<Sender>>{
         std::forward<Sender>(sender), stop_token_};
   }
 
@@ -449,20 +440,20 @@ inline counting_scope::token counting_scope::get_token() noexcept {
 struct spawn_t {
   template <sender Sender, scope_token Token>
     requires detail::spawnable_sender_v<
-                 detail::remove_cvref_t<decltype(detail::wrap_scope_sender(
+                 std::remove_cvref_t<decltype(detail::wrap_scope_sender(
                      std::declval<const Token&>(), std::declval<Sender>()))>> &&
-             std::constructible_from<detail::remove_cvref_t<Sender>, Sender>
+             std::constructible_from<std::remove_cvref_t<Sender>, Sender>
   void operator()(Sender&& sender, Token token) const {
     detail::spawn(std::forward<Sender>(sender), std::move(token), empty_env{});
   }
 
   template <sender Sender, scope_token Token, class Env>
     requires detail::spawnable_sender_v<
-                 detail::remove_cvref_t<decltype(detail::wrap_scope_sender(
+                 std::remove_cvref_t<decltype(detail::wrap_scope_sender(
                      std::declval<const Token&>(), std::declval<Sender>()))>,
                  Env> &&
-             std::copy_constructible<detail::remove_cvref_t<Env>> &&
-             std::constructible_from<detail::remove_cvref_t<Sender>, Sender>
+             std::copy_constructible<std::remove_cvref_t<Env>> &&
+             std::constructible_from<std::remove_cvref_t<Sender>, Sender>
   void operator()(Sender&& sender, Token token, Env&& env) const {
     detail::spawn(std::forward<Sender>(sender), std::move(token),
                   std::forward<Env>(env));
@@ -473,14 +464,14 @@ inline constexpr spawn_t spawn{};
 
 struct spawn_future_t {
   template <sender Sender, scope_token Token>
-    requires std::constructible_from<detail::remove_cvref_t<Sender>, Sender>
+    requires std::constructible_from<std::remove_cvref_t<Sender>, Sender>
   [[nodiscard]] auto operator()(Sender&& sender, Token token) const {
     return detail::spawn_future(std::forward<Sender>(sender), std::move(token),
                                 empty_env{});
   }
 
   template <sender Sender, scope_token Token, class Env>
-    requires std::constructible_from<detail::remove_cvref_t<Sender>, Sender>
+    requires std::constructible_from<std::remove_cvref_t<Sender>, Sender>
   [[nodiscard]] auto operator()(Sender&& sender, Token token, Env&& env) const {
     return detail::spawn_future(std::forward<Sender>(sender), std::move(token),
                                 std::forward<Env>(env));

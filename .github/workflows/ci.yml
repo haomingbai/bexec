@@ -64,7 +64,7 @@ jobs:
           cmake -S . -B build-coverage
           -DCMAKE_BUILD_TYPE=Debug
           -DBEXEC_BUILD_EXAMPLES=OFF
-          -DCMAKE_CXX_FLAGS="--coverage -O0 -g"
+          -DCMAKE_CXX_FLAGS="--coverage -O0 -g -fprofile-update=atomic"
           -DCMAKE_EXE_LINKER_FLAGS="--coverage"
 
       - name: Build feature tests and header checks

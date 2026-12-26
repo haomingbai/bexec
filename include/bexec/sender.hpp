@@ -71,7 +71,7 @@ inline constexpr bool sends_stopped =
  */
 template <class Sender>
 concept sender =
-    std::move_constructible<detail::remove_cvref_t<Sender>> && requires {
+    std::move_constructible<std::remove_cvref_t<Sender>> && requires {
       typename bexec::completion_signatures_of_t<Sender>;
     } && valid_completion_signatures<bexec::completion_signatures_of_t<Sender>>;
 

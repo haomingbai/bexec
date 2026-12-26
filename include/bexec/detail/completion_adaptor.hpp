@@ -94,12 +94,12 @@ struct adaptor_factory {
   }
 
   template <sender Sender, storable_callable Fn>
-    requires std::constructible_from<remove_cvref_t<Sender>, Sender> &&
+    requires std::constructible_from<std::remove_cvref_t<Sender>, Sender> &&
              valid_completion_signatures<
-                 typename Adaptor<Tag, remove_cvref_t<Sender>,
+                 typename Adaptor<Tag, std::remove_cvref_t<Sender>,
                                   std::decay_t<Fn>>::completion_signatures>
   [[nodiscard]] auto operator()(Sender&& sender, Fn&& fn) const {
-    return Adaptor<Tag, remove_cvref_t<Sender>, std::decay_t<Fn>>{
+    return Adaptor<Tag, std::remove_cvref_t<Sender>, std::decay_t<Fn>>{
         std::forward<Sender>(sender), std::forward<Fn>(fn)};
   }
 };

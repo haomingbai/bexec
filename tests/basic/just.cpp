@@ -24,6 +24,10 @@
 
 namespace bexec_tests {
 
+static_assert(
+    std::is_nothrow_constructible_v<
+        bexec::just_stopped_sender::operation<any_receiver>, any_receiver>);
+
 namespace {
 struct guarded_move {
   bool* fail;

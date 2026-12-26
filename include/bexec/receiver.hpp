@@ -19,6 +19,7 @@
 
 #include <bexec/completion_signatures.hpp>
 #include <bexec/env.hpp>
+#include <bexec/query.hpp>
 #include <concepts>
 #include <memory>
 #include <type_traits>
@@ -88,17 +89,26 @@ inline constexpr set_stopped_t set_stopped{};
  * @brief Receiver environment CPO.
  *
  * get_env(receiver) calls a const receiver.get_env() when available, otherwise
- * returns empty_env.
+ * returns empty_env. A provided member and its by-value result must be
+ * nonthrowing. An unsafe member is rejected without selecting the fallback.
  */
 struct get_env_t {
   template <class Receiver>
-    requires requires(Receiver& receiver) { std::as_const(receiver).get_env(); }
+    requires requires(Receiver& receiver) {
+      {
+        detail::accept_decayed<decltype(std::as_const(receiver).get_env())>(
+            std::as_const(receiver).get_env())
+      } noexcept;
+    }
   constexpr auto operator()(Receiver&& receiver) const noexcept
       -> std::decay_t<decltype(std::as_const(receiver).get_env())> {
     return std::as_const(receiver).get_env();
   }
 
   template <class Receiver>
+    requires(!requires(Receiver& receiver) {
+      std::as_const(receiver).get_env();
+    })
   constexpr empty_env operator()(Receiver&&) const noexcept {
     return {};
   }

@@ -8,7 +8,9 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include <bexec/counting_scope.hpp>
 #include <bexec/just.hpp>
+#include <bexec/on.hpp>
 #include <bexec/operation_state.hpp>
 #include <bexec/receiver.hpp>
 #include <bexec/run_loop.hpp>
@@ -136,8 +138,21 @@ bexec::task<int> immovable_operation_task() {
   co_return co_await immovable_sender{};
 }
 
+struct probe_scheduler {
+  int* calls;
+  bool operator==(const probe_scheduler&) const = default;
+  auto schedule() const noexcept {
+    ++*calls;
+    return bexec::just();
+  }
+};
+
 struct probe_env {
   bool* observed;
+  int* calls = nullptr;
+  probe_scheduler query(bexec::get_scheduler_t) const noexcept {
+    return {calls};
+  }
 };
 
 class environment_sender {
@@ -170,6 +185,9 @@ class environment_task {
  public:
   struct promise_type : bexec::with_awaitable_senders<promise_type> {
     explicit promise_type(bool& observed) noexcept : env_{&observed} {}
+
+    promise_type(bool& observed, int& calls, bexec::counting_scope&) noexcept
+        : env_{&observed, &calls} {}
 
     environment_task get_return_object() noexcept {
       return environment_task{handle_type::from_promise(*this)};
@@ -209,7 +227,31 @@ environment_task observe_promise_environment(bool& observed) {
   co_await environment_sender{};
 }
 
+environment_task await_with_scheduler(bool& observed, int& calls,
+                                      bexec::counting_scope& scope) {
+  const int value =
+      co_await bexec::on(probe_scheduler{&calls}, bexec::just(42));
+  co_await scope.join();
+  observed = value == 42;
+}
+
 }  // namespace
+
+TEST(integration, promise_scheduler_is_used_for_on_and_deferred_scope_join) {
+  bexec::counting_scope scope;
+  auto association = scope.get_token().try_associate();
+  bool observed = false;
+  int calls = 0;
+  auto task = await_with_scheduler(observed, calls, scope);
+  task.start();
+  EXPECT_EQ(calls, 2);
+  EXPECT_FALSE(observed);
+  EXPECT_FALSE(task.done());
+  association = {};
+  EXPECT_TRUE(task.done());
+  EXPECT_TRUE(observed);
+  EXPECT_EQ(calls, 3);
+}
 
 TEST(integration, task_move_and_exception_propagation) {
   auto original = indexed_task(42);
@@ -300,7 +342,8 @@ TEST(integration, task_sender_error_and_stopped_propagation) {
   bool caught_stopped = false;
   try {
     stopped.result();
-  } catch (const bexec::task_stopped&) {
+  } catch (const bexec::task_stopped& error) {
+    EXPECT_STREQ(error.what(), "bexec task stopped");
     caught_stopped = true;
   }
   EXPECT_TRUE(caught_stopped);

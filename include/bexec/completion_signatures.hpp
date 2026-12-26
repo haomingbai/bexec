@@ -104,9 +104,6 @@ concept valid_completion_signatures =
 
 namespace detail {
 
-template <class...>
-inline constexpr bool dependent_false_v = false;
-
 template <class Sender, class... Env>
 concept has_member_get_completion_signatures = requires {
   std::remove_cvref_t<Sender>::template get_completion_signatures<Sender,

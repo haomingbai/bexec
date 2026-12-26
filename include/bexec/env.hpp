@@ -84,11 +84,13 @@ class env_with_scheduler {
   env_with_scheduler(Scheduler scheduler, BaseEnv base = {})
       : scheduler_(std::move(scheduler)), base_(std::move(base)) {}
 
-  [[nodiscard]] Scheduler query(get_scheduler_t) const noexcept {
+  [[nodiscard]] Scheduler query(get_scheduler_t) const
+      noexcept(std::is_nothrow_copy_constructible_v<Scheduler>) {
     return scheduler_;
   }
 
-  [[nodiscard]] Scheduler query(get_delegation_scheduler_t) const noexcept {
+  [[nodiscard]] Scheduler query(get_delegation_scheduler_t) const
+      noexcept(std::is_nothrow_copy_constructible_v<Scheduler>) {
     return scheduler_;
   }
 

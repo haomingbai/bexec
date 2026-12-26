@@ -35,6 +35,7 @@
 #include <bexec/repeat_until.hpp>
 #include <bexec/run_loop.hpp>
 #include <bexec/scheduler.hpp>
+#include <bexec/scope_concepts.hpp>
 #include <bexec/sender.hpp>
 #include <bexec/stop_token.hpp>
 #include <bexec/sync_wait.hpp>

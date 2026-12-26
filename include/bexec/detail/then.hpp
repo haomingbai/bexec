@@ -19,7 +19,6 @@
 #define BEXEC_INCLUDE_BEXEC_DETAIL_THEN_HPP_
 
 #include <bexec/detail/completion_adaptor.hpp>
-#include <bexec/detail/config.hpp>
 #include <bexec/query.hpp>
 #include <bexec/receiver.hpp>
 #include <concepts>

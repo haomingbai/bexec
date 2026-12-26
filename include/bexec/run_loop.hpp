@@ -15,6 +15,7 @@
 
 #include <atomic>
 #include <bexec/completion_signatures.hpp>
+#include <bexec/detail/spin_wait.hpp>
 #include <bexec/query.hpp>
 #include <bexec/receiver.hpp>
 #include <bexec/scheduler.hpp>
@@ -164,7 +165,9 @@ class run_loop {
         // Seeing finishing does not mean the notifier has left the loop.
         // Wait for its last access, then collect any final published batch
         // before closing the stack. The owner can destroy the loop on return.
+        detail::spin_wait spinner;
         while (producers_.load(std::memory_order_acquire) != 0) {
+          spinner.wait();
         }
         if (detail::run_loop_operation_base* operations = try_pop_all()) {
           return reverse(operations);

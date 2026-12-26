@@ -14,10 +14,10 @@
 #define BEXEC_INCLUDE_BEXEC_INTO_VARIANT_HPP_
 
 #include <bexec/completion_signatures.hpp>
-#include <bexec/concepts.hpp>
 #include <bexec/detail/type_traits.hpp>
 #include <bexec/receiver.hpp>
 #include <bexec/sender.hpp>
+#include <concepts>
 #include <exception>
 #include <tuple>
 #include <type_traits>
@@ -27,6 +27,37 @@
 namespace bexec {
 
 namespace detail {
+
+template <class Sender, class... Env>
+using into_variant_value_variant_t =
+    variant_from_type_list_t<sender_unique_value_tuple_list_t<Sender, Env...>>;
+
+template <class Sender, class... Env>
+using into_variant_value_signature_list_t =
+    maybe_type_list_t<(sender_value_completion_count_v<Sender, Env...> != 0),
+                      set_value_t(
+                          into_variant_value_variant_t<Sender, Env...>)>;
+
+template <class Sender, class... Env>
+struct into_variant_completion_signatures {
+  using value_variant = into_variant_value_variant_t<Sender, Env...>;
+  using values = into_variant_value_signature_list_t<Sender, Env...>;
+  static constexpr bool values_nothrow = all_values_nothrow_store_v<
+      sender_completion_signatures_t<Sender, Env...>>;
+  using errors = set_error_signatures_from_type_list_t<
+      unique_type_list_t<concat_type_lists_t<
+          sender_error_types_t<Sender, Env...>,
+          maybe_type_list_t<!values_nothrow, std::exception_ptr>>>>;
+  using stopped = std::conditional_t<sender_sends_stopped_v<Sender, Env...>,
+                                     type_list<set_stopped_t()>, type_list<>>;
+  using signatures =
+      unique_type_list_t<concat_type_lists_t<values, errors, stopped>>;
+  using type = completion_signatures_from_type_list_t<signatures>;
+};
+
+template <class Sender, class... Env>
+using into_variant_completion_signatures_t =
+    typename into_variant_completion_signatures<Sender, Env...>::type;
 
 template <class Receiver, class ValueVariant>
 class into_variant_receiver {
@@ -128,18 +159,18 @@ class into_variant_sender {
 struct into_variant_closure {
   template <sender Sender>
     requires(detail::sender_value_completion_count_v<
-                 detail::remove_cvref_t<Sender>> != 0U) &&
-            std::constructible_from<detail::remove_cvref_t<Sender>, Sender>
+                 std::remove_cvref_t<Sender>> != 0U) &&
+            std::constructible_from<std::remove_cvref_t<Sender>, Sender>
   [[nodiscard]] auto operator()(Sender&& sender) const {
-    return into_variant_sender<detail::remove_cvref_t<Sender>>{
+    return into_variant_sender<std::remove_cvref_t<Sender>>{
         std::forward<Sender>(sender)};
   }
 };
 
 template <sender Sender>
   requires(detail::sender_value_completion_count_v<
-               detail::remove_cvref_t<Sender>> != 0U) &&
-          std::constructible_from<detail::remove_cvref_t<Sender>, Sender>
+               std::remove_cvref_t<Sender>> != 0U) &&
+          std::constructible_from<std::remove_cvref_t<Sender>, Sender>
 [[nodiscard]] auto operator|(Sender&& sender, into_variant_closure closure) {
   return closure(std::forward<Sender>(sender));
 }
@@ -152,8 +183,8 @@ struct into_variant_t {
 
   template <sender Sender>
     requires(detail::sender_value_completion_count_v<
-                 detail::remove_cvref_t<Sender>> != 0U) &&
-            std::constructible_from<detail::remove_cvref_t<Sender>, Sender>
+                 std::remove_cvref_t<Sender>> != 0U) &&
+            std::constructible_from<std::remove_cvref_t<Sender>, Sender>
   [[nodiscard]] auto operator()(Sender&& sender) const {
     return into_variant_closure{}(std::forward<Sender>(sender));
   }

@@ -13,6 +13,7 @@
 #ifndef BEXEC_INCLUDE_BEXEC_AWAITABLE_HPP_
 #define BEXEC_INCLUDE_BEXEC_AWAITABLE_HPP_
 
+#include <bexec/detail/child_setup.hpp>
 #include <bexec/detail/config.hpp>
 #include <bexec/detail/type_traits.hpp>
 #include <bexec/operation_state.hpp>
@@ -111,27 +112,8 @@ template <class Sender, class Promise>
 using sender_awaitable_value_t =
     typename sender_awaitable_value_traits_t<Sender, Promise>::type;
 
-/**
- * @brief Probe receiver used to test connectability in awaitable_sender_for.
- *
- * Its completion members accept every signature, so the probe fails only when
- * the sender has no connect for the receiver value category (e.g. task<T>
- * connect is rvalue-only). Checking connectability here keeps sender_awaitable
- * from being selected (and hard-erroring) for such senders.
- */
-struct awaitable_connect_probe {
-  // The probe is only ever named in unevaluated contexts, but GCC 16 may still
-  // instantiate the connect operation with it and emit a reference to the
-  // zero-argument set_value(). Inline definitions keep the header linkable
-  // without changing the fact that the probe never runs.
-  void set_value() noexcept {}
-  template <class... Args>
-  void set_value(Args&&...) noexcept {}
-  template <class Error>
-  void set_error(Error&&) noexcept {}
-  void set_stopped() noexcept {}
-};
-
+// Probe the same Promise environment that the actual receiver will expose.
+// Keep the original sender value category so an lvalue task stays ineligible.
 template <class Sender, class Promise>
 concept awaitable_sender_for =
     sender_in<Sender, sender_awaitable_env_t<Sender, Promise>> &&
@@ -141,8 +123,10 @@ concept awaitable_sender_for =
         promise.unhandled_stopped()
       } -> std::convertible_to<std::coroutine_handle<>>;
     } && requires(Sender&& sender) {
-      bexec::connect(std::forward<Sender>(sender),
-                     std::declval<awaitable_connect_probe>());
+      bexec::connect(
+          std::forward<Sender>(sender),
+          std::declval<
+              metadata_receiver<sender_awaitable_env_t<Sender, Promise>>>());
     };
 
 template <class T>

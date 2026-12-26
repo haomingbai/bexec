@@ -124,7 +124,7 @@ The old design stored a raw `prev` node pointer and needed a special case in
 Unlinking becomes uniform — `*prev_ptr = next` plus fixing the successor's
 `prev_ptr` — with no head special case. Additionally, `prev_ptr == nullptr`
 doubles as the "no longer in the list" marker: it is set to `nullptr` when
-`request_stop()` pops the record and when `~inplace_stop_source()` drains it.
+`request_stop()` pops the record.
 A `remove_callback()` that observes `prev_ptr == nullptr` knows the record is
 out of the list and takes the completion-handshake path instead.
 
@@ -205,7 +205,7 @@ stateDiagram-v2
 Invariants that make the protocol sound:
 
 - I1. A record is in the list if and only if `prev_ptr != nullptr`. Once popped
-  or drained it is never re-linked.
+  it is never re-linked.
 - I2. After the winning `request_stop()` returns, every surviving popped record
   has `removed_during_callback == nullptr` and `completed == true`.
 - I3. The `removed_during_callback` *pointer field* is written and read only by
@@ -396,30 +396,12 @@ void remove_callback(stop_callback_record* r) noexcept {
 }
 ```
 
-### ~inplace_stop_source (defensive drain)
+### ~inplace_stop_source
 
-```cpp
-~inplace_stop_source() {
-  uint8_t prev = state_.lock();
-  while (state_.head != nullptr) {
-    stop_callback_record* r = state_.head;
-    state_.head = r->next;
-    if (state_.head != nullptr) {
-      state_.head->prev_ptr = &state_.head;
-    }
-    r->prev_ptr = nullptr;             // mark removed
-    r->next     = nullptr;
-    // Mark this detached record complete without invoking it.
-    r->completed.store(true, std::memory_order_release);
-  }
-  state_.unlock(prev);
-}
-```
-
-The source owns the lock and the list. Under the lifetime contract, the list
-is empty by destruction time. The defensive drain detaches any remaining
-records without invoking them. It cannot extend the lifetime of the state
-borrowed by tokens and registrations.
+The source owns the lock and the list. All requests and callback destructors
+must finish before the source is destroyed. Debug builds assert that the lock
+is open and the list is empty. Detaching a surviving registration cannot
+extend the lifetime of its borrowed state.
 
 ## Interleaving scenarios
 
@@ -680,15 +662,11 @@ Mechanism map into the reference file:
   implements the standard convention and its existing behavior: the call that
   performs the claim returns `true`, all others return `false`. An implementer
   following the reference file's control flow must invert those two returns.
-- **D2 — defensive source-destructor drain.** stdexec asserts that the
-  source is unlocked and empty (`:247-251`). bexec detaches linked records
-  under the spinlock. Both require the source to outlive all users, including
-  callback destructors and requests still on the stack.
-- **D3 — `removed_during_callback` set under the lock.** stdexec writes the
+- **D2 — `removed_during_callback` set under the lock.** stdexec writes the
   pointer after opening the lock (`:271-272`); bexec writes it before the
   `state.store(1)`. Invariant I3 (notifying-thread-only access) makes both
   correct; doing it under the lock is cheaper to verify and costs nothing.
-- **D4 — naming and layout.** bexec snake_case: `head` vs `__callbacks_`,
+- **D3 — naming and layout.** bexec snake_case: `head` vs `__callbacks_`,
   `requester_thread` vs `__notifying_thread_`, `completed` vs
   `__callback_completed_`, `removed_during_callback` vs
   `__removed_during_callback_`. The token stores `detail::stop_state*` rather
@@ -697,9 +675,9 @@ Mechanism map into the reference file:
   back-pointer to the source or the callback object; the callback keeps
   `state_` and `owned_record::owner` as today. The record drops the old
   `state`/`executing` fields entirely.
-- **D5 — no `stop_possible()`.** stdexec's token exposes it (`:185-189`);
+- **D4 — no `stop_possible()`.** stdexec's token exposes it (`:185-189`);
   bexec's public API is frozen and does not add it.
-- **D6 — state word width.** `uint8_t` kept as in stdexec; a single-byte CAS
+- **D5 — state word width.** `uint8_t` kept as in stdexec; a single-byte CAS
   is the cheapest RMW on all supported ISAs and two bits suffice.
 
 ## Changes from the previous bexec design
@@ -721,5 +699,4 @@ For the implementer's diff against the current `include/bexec/stop_token.hpp`:
   special case is replaced by the `prev_ptr` trick.
 - `requester_thread` is now written under the lock (previously written
   before locking the mutex).
-- `~inplace_stop_source()` keeps the drain, under the spinlock, with the
-  `completed` pre-marking described above.
+- The source destructor checks the registration lifetime contract in debug builds.

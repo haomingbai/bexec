@@ -19,8 +19,6 @@
 #define BEXEC_INCLUDE_BEXEC_WHEN_ALL_HPP_
 
 #include <bexec/completion_signatures.hpp>
-#include <bexec/concepts.hpp>
-#include <bexec/detail/config.hpp>
 #include <bexec/detail/type_traits.hpp>
 #include <bexec/detail/when_all.hpp>
 #include <bexec/into_variant.hpp>
@@ -169,13 +167,12 @@ class when_all_sender {
  */
 struct when_all_t {
   template <sender... Senders>
-    requires(
-        sizeof...(Senders) != 0 &&
-        (detail::when_all_child<detail::remove_cvref_t<Senders>> && ...) &&
-        (std::constructible_from<detail::remove_cvref_t<Senders>, Senders> &&
-         ...))
+    requires(sizeof...(Senders) != 0 &&
+             (detail::when_all_child<std::remove_cvref_t<Senders>> && ...) &&
+             (std::constructible_from<std::remove_cvref_t<Senders>, Senders> &&
+              ...))
   [[nodiscard]] auto operator()(Senders&&... senders) const {
-    return when_all_sender<detail::remove_cvref_t<Senders>...>{
+    return when_all_sender<std::remove_cvref_t<Senders>...>{
         std::forward<Senders>(senders)...};
   }
 };

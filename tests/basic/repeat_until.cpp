@@ -407,4 +407,25 @@ TEST(basic, repeat_until_nothrow_factory_can_report_child_connection_failure) {
                std::runtime_error);
 }
 
+TEST(basic, repeat_until_observes_stop_before_the_next_factory_call) {
+  bexec::inplace_stop_source source;
+  int iterations = 0;
+  auto work = bexec::repeat_until(
+      [&] {
+        ++iterations;
+        return bexec::just();
+      },
+      [&] {
+        source.request_stop();
+        return false;
+      });
+  auto state = std::make_shared<shared_state>();
+  using env = bexec::env_with_stop_token<>;
+  auto operation = bexec::connect(
+      std::move(work), env_receiver<env>{state, env{source.get_token()}});
+  bexec::start(operation);
+  EXPECT_EQ(iterations, 1);
+  EXPECT_EQ(state->signal, signal_kind::stopped);
+}
+
 }  // namespace bexec_tests

@@ -159,7 +159,9 @@ class just_stopped_sender {
   template <class Receiver>
   class operation {
    public:
-    explicit operation(Receiver receiver) : receiver_(std::move(receiver)) {}
+    explicit operation(Receiver receiver) noexcept(
+        std::is_nothrow_move_constructible_v<Receiver>)
+        : receiver_(std::move(receiver)) {}
 
     /** @brief Completes synchronously with set_stopped(). */
     void start() noexcept { bexec::set_stopped(std::move(receiver_)); }

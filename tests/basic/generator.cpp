@@ -14,6 +14,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 
 #include "test_support.hpp"
 
@@ -66,6 +67,38 @@ TEST(basic, generator_exception_propagates) {
     caught = std::string(e.what()) == "gen boom";
   }
   EXPECT_TRUE(caught);
+}
+
+TEST(basic, moving_started_generator_keeps_its_position) {
+  auto original = values();
+  auto it = original.begin();
+  ASSERT_EQ(*it, 1);
+  auto moved = std::move(original);
+  EXPECT_EQ(original.begin(), original.end());
+  EXPECT_EQ(*it, 1);
+  EXPECT_EQ(*moved.begin(), 1);
+  EXPECT_EQ(*++it, 2);
+
+  bexec::generator<int> assigned;
+  assigned = std::move(moved);
+  ASSERT_EQ(moved.begin(), moved.end());
+  EXPECT_EQ(*assigned.begin(), 2);
+  EXPECT_EQ(*it, 2);
+  EXPECT_EQ(*++it, 3);
+  ++it;
+  EXPECT_EQ(it, assigned.end());
+  EXPECT_EQ(assigned.begin(), assigned.end());
+}
+
+TEST(basic, assigning_a_fresh_generator_resets_the_started_state) {
+  auto gen = values();
+  EXPECT_EQ(*gen.begin(), 1);
+  gen = values();
+  auto it = gen.begin();
+  ASSERT_NE(it, gen.end());
+  EXPECT_EQ(*it, 1);
+  it++;
+  EXPECT_EQ(*it.operator->(), 2);
 }
 
 }  // namespace bexec_tests

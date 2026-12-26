@@ -13,7 +13,6 @@
 #ifndef BEXEC_INCLUDE_BEXEC_GENERATOR_HPP_
 #define BEXEC_INCLUDE_BEXEC_GENERATOR_HPP_
 
-#include <bexec/detail/config.hpp>
 #include <cassert>
 #include <concepts>
 #include <coroutine>
@@ -117,7 +116,8 @@ class generator {
   generator& operator=(const generator&) = delete;
 
   generator(generator&& other) noexcept
-      : handle_(std::exchange(other.handle_, {})) {}
+      : handle_(std::exchange(other.handle_, {})),
+        started_(std::exchange(other.started_, false)) {}
 
   generator& operator=(generator&& other) noexcept {
     if (this != &other) {
@@ -125,6 +125,7 @@ class generator {
         handle_.destroy();
       }
       handle_ = std::exchange(other.handle_, {});
+      started_ = std::exchange(other.started_, false);
     }
     return *this;
   }
@@ -135,14 +136,15 @@ class generator {
     }
   }
 
+  /** Starts iteration once. Further calls refer to the current position. */
   iterator begin() {
     if (!handle_) {
       return {};
     }
 
-    assert(!started_);
-    started_ = true;
-    handle_.resume();
+    if (!std::exchange(started_, true)) {
+      handle_.resume();
+    }
     handle_.promise().rethrow_if_exception();
     return iterator{handle_};
   }

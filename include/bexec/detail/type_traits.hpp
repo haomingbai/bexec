@@ -8,7 +8,7 @@
  * SPDX-License-Identifier: MIT
  *
  * @details
- * Provides cvref removal, variant membership checks, signature gathering
+ * Provides variant membership checks, signature gathering
  * helpers and shared type-list utilities for algorithms.
  */
 
@@ -20,19 +20,12 @@
 #include <bexec/completion_signatures.hpp>
 #include <concepts>
 #include <exception>
-#include <optional>
 #include <tuple>
 #include <type_traits>
 #include <utility>
 #include <variant>
 
 namespace bexec::detail {
-
-template <class>
-inline constexpr bool dependent_false = false;
-
-template <class T>
-using remove_cvref_t = std::remove_cv_t<std::remove_reference_t<T>>;
 
 // Adaptors with connect() && and connect() const& move their upstream only
 // for a non-const rvalue. The selected overload can change its signatures.
@@ -126,18 +119,6 @@ using stored_signature_list_t =
     typename stored_signature_list<Completions>::type;
 
 template <class Signature>
-struct completion_result_tuple;
-
-template <class Tag, class... Args>
-struct completion_result_tuple<Tag(Args...)> {
-  using type = std::tuple<Tag, std::decay_t<Args>...>;
-};
-
-template <class Signature>
-using completion_result_tuple_t =
-    typename completion_result_tuple<Signature>::type;
-
-template <class Signature>
 struct value_tuple_for_signature {
   using type = type_list<>;
 };
@@ -200,10 +181,6 @@ template <class Sender, class... Env>
 using sender_single_value_tuple_t =
     first_type_in_type_list_t<sender_value_tuple_list_t<Sender, Env...>>;
 
-template <class Sender, class... Env>
-using sender_value_slot_t =
-    std::optional<sender_single_value_tuple_t<Sender, Env...>>;
-
 template <class Tuple>
 struct set_value_signature_from_tuple;
 
@@ -216,17 +193,6 @@ template <class Tuple>
 using set_value_signature_from_tuple_t =
     typename set_value_signature_from_tuple<Tuple>::type;
 
-template <class... Tuples>
-struct tuple_cat_type;
-
-template <class... Tuples>
-struct tuple_cat_type {
-  using type = decltype(std::tuple_cat(std::declval<Tuples>()...));
-};
-
-template <class... Tuples>
-using tuple_cat_type_t = typename tuple_cat_type<Tuples...>::type;
-
 template <class List>
 struct set_value_signatures_from_tuple_list;
 
@@ -238,48 +204,6 @@ struct set_value_signatures_from_tuple_list<type_list<Tuples...>> {
 template <class List>
 using set_value_signatures_from_tuple_list_t =
     typename set_value_signatures_from_tuple_list<List>::type;
-
-template <bool AllSingle, class... Senders>
-struct when_all_value_signature_list_impl {
-  using type = type_list<>;
-};
-
-template <class... Senders>
-struct when_all_value_signature_list_impl<true, Senders...> {
-  using type = type_list<set_value_signature_from_tuple_t<
-      tuple_cat_type_t<sender_single_value_tuple_t<Senders>...>>>;
-};
-
-template <class... Senders>
-struct when_all_value_signature_list
-    : when_all_value_signature_list_impl<
-          (sender_has_single_value_completion_v<Senders> && ...), Senders...> {
-};
-
-template <class... Senders>
-using when_all_value_signature_list_t =
-    typename when_all_value_signature_list<Senders...>::type;
-
-template <bool AllSingle, class Env, class... Senders>
-struct when_all_value_signature_list_for_env_impl {
-  using type = type_list<>;
-};
-
-template <class Env, class... Senders>
-struct when_all_value_signature_list_for_env_impl<true, Env, Senders...> {
-  using type = type_list<set_value_signature_from_tuple_t<
-      tuple_cat_type_t<sender_single_value_tuple_t<Senders, Env>...>>>;
-};
-
-template <class Env, class... Senders>
-struct when_all_value_signature_list_for_env
-    : when_all_value_signature_list_for_env_impl<
-          (sender_has_single_value_completion_v<Senders, Env> && ...), Env,
-          Senders...> {};
-
-template <class Env, class... Senders>
-using when_all_value_signature_list_for_env_t =
-    typename when_all_value_signature_list_for_env<Env, Senders...>::type;
 
 template <class ErrorList>
 struct set_error_signatures_from_type_list;
@@ -344,135 +268,6 @@ struct all_errors_nothrow_store<completion_signatures<Signatures...>>
 template <class Completions>
 inline constexpr bool all_errors_nothrow_store_v =
     all_errors_nothrow_store<Completions>::value;
-
-// Whether every argument of every completion signature nothrow-constructs its
-// stored decayed form (the spawn_future set_complete fast-path condition).
-template <class Signature>
-struct completion_args_nothrow_store : std::true_type {};
-
-template <class... Args>
-struct completion_args_nothrow_store<set_value_t(Args...)>
-    : std::bool_constant<(
-          std::is_nothrow_constructible_v<std::decay_t<Args>, Args> && ...)> {};
-
-template <class Error>
-struct completion_args_nothrow_store<set_error_t(Error)>
-    : std::bool_constant<
-          std::is_nothrow_constructible_v<std::decay_t<Error>, Error>> {};
-
-template <class Completions>
-struct all_completion_args_nothrow_store;
-
-template <class... Signatures>
-struct all_completion_args_nothrow_store<completion_signatures<Signatures...>>
-    : std::bool_constant<(completion_args_nothrow_store<Signatures>::value &&
-                          ...)> {};
-
-template <class Completions>
-inline constexpr bool all_completion_args_nothrow_store_v =
-    all_completion_args_nothrow_store<Completions>::value;
-
-template <class Tuple>
-struct value_completion {
-  template <class... Args>
-    requires std::constructible_from<Tuple, Args...>
-  explicit value_completion(Args&&... args) noexcept(
-      std::is_nothrow_constructible_v<Tuple, Args...>)
-      : values(std::forward<Args>(args)...) {}
-  Tuple values;
-};
-
-template <class Error>
-struct error_completion {
-  template <class Arg>
-    requires std::constructible_from<Error, Arg>
-  explicit error_completion(Arg&& arg) noexcept(
-      std::is_nothrow_constructible_v<Error, Arg>)
-      : error(std::forward<Arg>(arg)) {}
-  Error error;
-};
-
-struct stopped_completion {};
-
-template <class Signature>
-struct completion_variant_alternative {
-  using type = type_list<>;
-};
-
-template <class... Args>
-struct completion_variant_alternative<set_value_t(Args...)> {
-  using type = type_list<value_completion<decayed_tuple<Args...>>>;
-};
-
-template <class Error>
-struct completion_variant_alternative<set_error_t(Error)> {
-  using type = type_list<error_completion<std::decay_t<Error>>>;
-};
-
-template <>
-struct completion_variant_alternative<set_stopped_t()> {
-  using type = type_list<stopped_completion>;
-};
-
-template <class Completions>
-struct completion_variant_type_list;
-
-template <class... Signatures>
-struct completion_variant_type_list<completion_signatures<Signatures...>> {
-  using type = unique_type_list_t<concat_type_lists_t<
-      typename completion_variant_alternative<Signatures>::type...>>;
-};
-
-template <class Completions>
-using completion_variant_t = variant_from_type_list_t<
-    typename completion_variant_type_list<Completions>::type>;
-
-template <class List>
-struct value_variant_from_tuple_list;
-
-template <class... Tuples>
-struct value_variant_from_tuple_list<type_list<Tuples...>> {
-  using type = variant_from_type_list_t<type_list<Tuples...>>;
-};
-
-template <class List>
-using value_variant_from_tuple_list_t =
-    typename value_variant_from_tuple_list<List>::type;
-
-template <class Sender, class... Env>
-using into_variant_value_variant_t = value_variant_from_tuple_list_t<
-    sender_unique_value_tuple_list_t<Sender, Env...>>;
-
-template <class Sender, class... Env>
-using into_variant_value_signature_list_t =
-    maybe_type_list_t<(sender_value_completion_count_v<Sender, Env...> != 0),
-                      set_value_t(
-                          into_variant_value_variant_t<Sender, Env...>)>;
-
-template <class Sender, class... Env>
-struct into_variant_completion_signatures {
-  using value_variant = into_variant_value_variant_t<Sender, Env...>;
-  using values = into_variant_value_signature_list_t<Sender, Env...>;
-  static constexpr bool values_nothrow = all_values_nothrow_store_v<
-      sender_completion_signatures_t<Sender, Env...>>;
-  using errors = set_error_signatures_from_type_list_t<
-      unique_type_list_t<concat_type_lists_t<
-          sender_error_types_t<Sender, Env...>,
-          maybe_type_list_t<!values_nothrow, std::exception_ptr>>>>;
-  using stopped = std::conditional_t<sender_sends_stopped_v<Sender, Env...>,
-                                     type_list<set_stopped_t()>, type_list<>>;
-  using signatures =
-      unique_type_list_t<concat_type_lists_t<values, errors, stopped>>;
-  using type = completion_signatures_from_type_list_t<signatures>;
-};
-
-template <class Sender, class... Env>
-using into_variant_completion_signatures_t =
-    typename into_variant_completion_signatures<Sender, Env...>::type;
-
-struct empty_callback {
-  void operator()() const noexcept {}
-};
 
 }  // namespace bexec::detail
 #endif  // BEXEC_INCLUDE_BEXEC_DETAIL_TYPE_TRAITS_HPP_

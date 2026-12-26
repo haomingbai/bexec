@@ -15,9 +15,9 @@
 
 #include <bexec/awaitable.hpp>
 #include <bexec/completion_signatures.hpp>
-#include <bexec/detail/config.hpp>
 #include <bexec/receiver.hpp>
 #include <cassert>
+#include <concepts>
 #include <coroutine>
 #include <exception>
 #include <optional>
@@ -66,10 +66,11 @@ class task_operation {
   using handle_type = std::coroutine_handle<Promise>;
 
   // The frame is taken out of `task_handle` only after the receiver is
-  // stored, so a throwing receiver move leaves the source task intact.
-  task_operation(handle_type& task_handle, Receiver&& receiver) noexcept(
-      std::is_nothrow_move_constructible_v<Receiver>)
-      : receiver_(std::move(receiver)),
+  // stored, so a throwing receiver construction leaves the source task intact.
+  template <class Arg>
+  task_operation(handle_type& task_handle, Arg&& receiver) noexcept(
+      std::is_nothrow_constructible_v<Receiver, Arg>)
+      : receiver_(std::forward<Arg>(receiver)),
         handle_(std::exchange(task_handle, {})) {
     handle_.promise().register_connected_operation(this,
                                                    &task_operation::deliver);
@@ -80,11 +81,7 @@ class task_operation {
   task_operation(task_operation&&) = delete;
   task_operation& operator=(task_operation&&) = delete;
 
-  ~task_operation() {
-    if (handle_) {
-      handle_.destroy();
-    }
-  }
+  ~task_operation() { handle_.destroy(); }
 
   void start() noexcept { handle_.resume(); }
 
@@ -98,10 +95,46 @@ class task_operation {
   handle_type handle_;
 };
 
-template <class Promise>
-void store_task_exception(Promise& promise) noexcept {
-  promise.error_ = std::current_exception();
-}
+// Coroutine promises must expose exactly one of return_value and return_void.
+// Only storage and successful delivery differ between the two forms of task.
+template <class T>
+struct task_result {
+  using value_signature = set_value_t(T);
+
+  template <class U>
+  void return_value(U&& result) {
+    value_.emplace(std::forward<U>(result));
+  }
+
+ protected:
+  T take_value() {
+    assert(value_);
+    return std::move(*value_);
+  }
+
+  template <class Receiver>
+  void deliver_value(Receiver&& receiver) noexcept {
+    assert(value_);
+    bexec::set_value(std::forward<Receiver>(receiver), std::move(*value_));
+  }
+
+ private:
+  std::optional<T> value_;
+};
+
+template <>
+struct task_result<void> {
+  using value_signature = set_value_t();
+  void return_void() const noexcept {}
+
+ protected:
+  void take_value() const noexcept {}
+
+  template <class Receiver>
+  void deliver_value(Receiver&& receiver) const noexcept {
+    bexec::set_value(std::forward<Receiver>(receiver));
+  }
+};
 
 }  // namespace detail
 
@@ -126,12 +159,12 @@ class task {
    * as set_error(std::exception_ptr), and a stopped signal from an awaited
    * sender as set_stopped().
    */
-  using completion_signatures =
-      bexec::completion_signatures<bexec::set_value_t(T),
-                                   bexec::set_error_t(std::exception_ptr),
-                                   bexec::set_stopped_t()>;
+  using completion_signatures = bexec::completion_signatures<
+      typename detail::task_result<T>::value_signature,
+      bexec::set_error_t(std::exception_ptr), bexec::set_stopped_t()>;
 
-  struct promise_type : with_awaitable_senders<promise_type> {
+  struct promise_type : with_awaitable_senders<promise_type>,
+                        detail::task_result<T> {
     task get_return_object() noexcept {
       return task{handle_type::from_promise(*this)};
     }
@@ -141,12 +174,7 @@ class task {
       return {};
     }
 
-    template <class U>
-    void return_value(U&& result) {
-      value_.emplace(std::forward<U>(result));
-    }
-
-    void unhandled_exception() noexcept { detail::store_task_exception(*this); }
+    void unhandled_exception() noexcept { error_ = std::current_exception(); }
 
     [[nodiscard]] bool stopped() const noexcept { return stopped_; }
 
@@ -165,12 +193,11 @@ class task {
     }
 
     T consume_result() {
-      rethrow_error();
+      if (error_) std::rethrow_exception(error_);
       if (stopped_) {
         throw task_stopped{};
       }
-      assert(value_.has_value());
-      return std::move(*value_);
+      return this->take_value();
     }
 
     /**
@@ -183,12 +210,11 @@ class task {
     template <class Receiver>
     void deliver_to(Receiver&& receiver) noexcept {
       if (error_) {
-        bexec::set_error(std::forward<Receiver>(receiver), error_);
+        bexec::set_error(std::forward<Receiver>(receiver), std::move(error_));
       } else if (stopped_) {
         bexec::set_stopped(std::forward<Receiver>(receiver));
       } else {
-        assert(value_.has_value());
-        bexec::set_value(std::forward<Receiver>(receiver), std::move(*value_));
+        this->deliver_value(std::forward<Receiver>(receiver));
       }
     }
 
@@ -212,16 +238,6 @@ class task {
     }
 
    private:
-    void rethrow_error() {
-      if (error_) {
-        std::rethrow_exception(error_);
-      }
-    }
-
-    friend void detail::store_task_exception<promise_type>(
-        promise_type&) noexcept;
-
-    std::optional<T> value_;
     std::exception_ptr error_;
     bool stopped_{false};
     void* connected_operation_{nullptr};
@@ -253,7 +269,7 @@ class task {
    * manually resumed.
    */
   void start() {
-    if (handle_ && !done()) {
+    if (!done()) {
       handle_.resume();
     }
   }
@@ -278,150 +294,13 @@ class task {
    */
   template <class Receiver>
     requires bexec::receiver_of<std::remove_cvref_t<Receiver>,
-                                completion_signatures>
+                                completion_signatures> &&
+             std::constructible_from<std::remove_cvref_t<Receiver>, Receiver>
   [[nodiscard]] detail::task_operation<promise_type,
                                        std::remove_cvref_t<Receiver>>
   connect(Receiver&& receiver) && noexcept(
-      std::is_nothrow_move_constructible_v<std::remove_cvref_t<Receiver>>) {
-    assert(handle_ && "connect requires a task that still owns its frame");
-    return detail::task_operation<promise_type, std::remove_cvref_t<Receiver>>{
-        handle_, std::forward<Receiver>(receiver)};
-  }
-
- private:
-  void destroy() noexcept {
-    if (handle_) {
-      handle_.destroy();
-      handle_ = {};
-    }
-  }
-
-  handle_type handle_{};
-};
-
-/**
- * @brief Void specialization of task.
- */
-template <>
-class task<void> {
- public:
-  struct promise_type;
-  using handle_type = std::coroutine_handle<promise_type>;
-
-  using completion_signatures =
-      bexec::completion_signatures<bexec::set_value_t(),
-                                   bexec::set_error_t(std::exception_ptr),
-                                   bexec::set_stopped_t()>;
-
-  struct promise_type : with_awaitable_senders<promise_type> {
-    task get_return_object() noexcept {
-      return task{handle_type::from_promise(*this)};
-    }
-
-    std::suspend_always initial_suspend() const noexcept { return {}; }
-    detail::task_final_awaiter<promise_type> final_suspend() const noexcept {
-      return {};
-    }
-
-    void return_void() const noexcept {}
-
-    void unhandled_exception() noexcept { detail::store_task_exception(*this); }
-
-    [[nodiscard]] bool stopped() const noexcept { return stopped_; }
-
-    [[nodiscard]] std::coroutine_handle<> unhandled_stopped() noexcept {
-      stopped_ = true;
-      dispatch_connected_completion();
-      return std::noop_coroutine();
-    }
-
-    void consume_result() {
-      rethrow_error();
-      if (stopped_) {
-        throw task_stopped{};
-      }
-    }
-
-    template <class Receiver>
-    void deliver_to(Receiver&& receiver) noexcept {
-      if (error_) {
-        bexec::set_error(std::forward<Receiver>(receiver), error_);
-      } else if (stopped_) {
-        bexec::set_stopped(std::forward<Receiver>(receiver));
-      } else {
-        bexec::set_value(std::forward<Receiver>(receiver));
-      }
-    }
-
-    void register_connected_operation(
-        void* operation, void (*deliver)(void*) noexcept) noexcept {
-      connected_operation_ = operation;
-      deliver_connected_ = deliver;
-    }
-
-    void dispatch_connected_completion() noexcept {
-      if (deliver_connected_ != nullptr) {
-        deliver_connected_(connected_operation_);
-      }
-    }
-
-   private:
-    void rethrow_error() {
-      if (error_) {
-        std::rethrow_exception(error_);
-      }
-    }
-
-    friend void detail::store_task_exception<promise_type>(
-        promise_type&) noexcept;
-
-    std::exception_ptr error_;
-    bool stopped_{false};
-    void* connected_operation_{nullptr};
-    void (*deliver_connected_)(void*) noexcept {nullptr};
-  };
-
-  task() noexcept = default;
-  explicit task(handle_type handle) noexcept : handle_(handle) {}
-
-  task(const task&) = delete;
-  task& operator=(const task&) = delete;
-
-  task(task&& other) noexcept : handle_(std::exchange(other.handle_, {})) {}
-
-  task& operator=(task&& other) noexcept {
-    if (this != &other) {
-      destroy();
-      handle_ = std::exchange(other.handle_, {});
-    }
-    return *this;
-  }
-
-  ~task() { destroy(); }
-
-  void start() {
-    if (handle_ && !done()) {
-      handle_.resume();
-    }
-  }
-
-  [[nodiscard]] bool done() const noexcept {
-    return !handle_ || handle_.done() || handle_.promise().stopped();
-  }
-
-  void result() {
-    assert(handle_);
-    assert(done());
-    handle_.promise().consume_result();
-  }
-
-  template <class Receiver>
-    requires bexec::receiver_of<std::remove_cvref_t<Receiver>,
-                                completion_signatures>
-  [[nodiscard]] detail::task_operation<promise_type,
-                                       std::remove_cvref_t<Receiver>>
-  connect(Receiver&& receiver) && noexcept(
-      std::is_nothrow_move_constructible_v<std::remove_cvref_t<Receiver>>) {
+      std::is_nothrow_constructible_v<std::remove_cvref_t<Receiver>,
+                                      Receiver>) {
     assert(handle_ && "connect requires a task that still owns its frame");
     return detail::task_operation<promise_type, std::remove_cvref_t<Receiver>>{
         handle_, std::forward<Receiver>(receiver)};

@@ -87,8 +87,9 @@ using sync_wait_error_variant_t = bexec::detail::variant_from_type_list_t<
     bexec::detail::sender_errors_with_exception_t<Sender, sync_wait_env>>;
 
 template <class Sender>
-using sync_wait_value_variant_t = bexec::detail::into_variant_value_variant_t<
-    bexec::detail::remove_cvref_t<Sender>, sync_wait_env>;
+using sync_wait_value_variant_t =
+    bexec::detail::into_variant_value_variant_t<std::remove_cvref_t<Sender>,
+                                                sync_wait_env>;
 
 template <class ResultTuple, class ErrorVariant>
 struct sync_wait_state {
@@ -98,7 +99,6 @@ struct sync_wait_state {
   bexec::inplace_stop_source stop_source;
   std::optional<ResultTuple> value;
   std::optional<ErrorVariant> error;
-  bool stopped{false};
 };
 
 template <class ResultTuple, class ErrorVariant>
@@ -134,10 +134,7 @@ class sync_wait_receiver {
     state_->loop->finish();
   }
 
-  void set_stopped() noexcept {
-    state_->stopped = true;
-    state_->loop->finish();
-  }
+  void set_stopped() noexcept { state_->loop->finish(); }
 
  private:
   sync_wait_state<ResultTuple, ErrorVariant>* state_;
@@ -186,53 +183,59 @@ concept sync_wait_connectable =
  * Stopped completion returns std::nullopt. Error completion is thrown; an
  * std::exception_ptr error is rethrown.
  */
-template <bexec::sender Sender>
-  requires detail::sync_wait_connectable<Sender>
-[[nodiscard]] auto sync_wait(Sender&& sender)
-    -> std::optional<detail::sync_wait_value_tuple_t<Sender>> {
-  using result_tuple = detail::sync_wait_value_tuple_t<Sender>;
-  using error_variant = detail::sync_wait_error_variant_t<Sender>;
-  using receiver_type = detail::sync_wait_receiver<result_tuple, error_variant>;
-  using state_type = detail::sync_wait_state<result_tuple, error_variant>;
+struct sync_wait_t {
+  template <bexec::sender Sender>
+    requires detail::sync_wait_connectable<Sender>
+  [[nodiscard]] auto operator()(Sender&& sender) const
+      -> std::optional<detail::sync_wait_value_tuple_t<Sender>> {
+    using result_tuple = detail::sync_wait_value_tuple_t<Sender>;
+    using error_variant = detail::sync_wait_error_variant_t<Sender>;
+    using receiver_type =
+        detail::sync_wait_receiver<result_tuple, error_variant>;
+    using state_type = detail::sync_wait_state<result_tuple, error_variant>;
 
-  bexec::run_loop loop;
-  state_type state{loop};
-  auto operation =
-      bexec::connect(std::forward<Sender>(sender), receiver_type{state});
+    bexec::run_loop loop;
+    state_type state{loop};
+    auto operation =
+        bexec::connect(std::forward<Sender>(sender), receiver_type{state});
 
-  bexec::start(operation);
-  loop.run();
+    bexec::start(operation);
+    loop.run();
 
-  if (state.error) {
-    detail::throw_error(std::move(*state.error));
+    if (state.error) {
+      detail::throw_error(std::move(*state.error));
+    }
+    // Stopped leaves the value disengaged, including for a void result.
+    return std::move(state.value);
   }
-  if (state.stopped) {
-    return std::nullopt;
-  }
-  return std::move(state.value);
-}
+};
+
+inline constexpr sync_wait_t sync_wait{};
 
 /**
  * @brief Variant-returning sync_wait for senders with multiple value
  * alternatives.
  */
-template <bexec::sender Sender>
-  requires(detail::sync_wait_value_count_v<
-               bexec::detail::remove_cvref_t<Sender>> != 0U) &&
-          std::constructible_from<bexec::detail::remove_cvref_t<Sender>, Sender>
-[[nodiscard]] auto sync_wait_with_variant(Sender&& sender)
-    -> std::optional<detail::sync_wait_value_variant_t<Sender>> {
-  using variant_type = detail::sync_wait_value_variant_t<Sender>;
-  // The factory checks for values without an environment. Here the wait
-  // environment is already known and may provide the only value signature.
-  using wrapped =
-      bexec::into_variant_sender<bexec::detail::remove_cvref_t<Sender>>;
-  auto result = sync_wait(wrapped{std::forward<Sender>(sender)});
-  if (!result) {
-    return std::nullopt;
+struct sync_wait_with_variant_t {
+  template <bexec::sender Sender>
+    requires(detail::sync_wait_value_count_v<std::remove_cvref_t<Sender>> !=
+             0U) &&
+            std::constructible_from<std::remove_cvref_t<Sender>, Sender>
+  [[nodiscard]] auto operator()(Sender&& sender) const
+      -> std::optional<detail::sync_wait_value_variant_t<Sender>> {
+    using variant_type = detail::sync_wait_value_variant_t<Sender>;
+    // The factory checks for values without an environment. Here the wait
+    // environment is already known and may provide the only value signature.
+    using wrapped = bexec::into_variant_sender<std::remove_cvref_t<Sender>>;
+    auto result = sync_wait(wrapped{std::forward<Sender>(sender)});
+    if (!result) {
+      return std::nullopt;
+    }
+    return std::optional<variant_type>{std::move(std::get<0>(*result))};
   }
-  return std::optional<variant_type>{std::move(std::get<0>(*result))};
-}
+};
+
+inline constexpr sync_wait_with_variant_t sync_wait_with_variant{};
 
 }  // namespace bexec::this_thread
 #endif  // BEXEC_INCLUDE_BEXEC_SYNC_WAIT_HPP_

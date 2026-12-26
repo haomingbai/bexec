@@ -32,8 +32,7 @@ types under `include/bexec/detail/`.
 
 The project follows standard-library-style naming because bexec intentionally
 resembles C++ vocabulary and execution facilities. Use `snake_case` for public
-APIs, concepts, types, functions, variables, namespaces, and file names rather
-than Google-style `PascalCase` type names.
+APIs, concepts, types, functions, variables, namespaces, and file names.
 
 Private data members use a trailing underscore, for example `receiver_` and
 `operation_`. Avoid leading underscores and names reserved to the implementation.
@@ -148,8 +147,8 @@ receiver. The internal receiver should:
 Adaptor operation states should construct child operation states directly and
 must not require child operations to be move-constructible.
 
-Pipeable adaptors should follow the small `then_closure` pattern rather than
-trying to implement the full P2300 adaptor-closure model.
+Pipeable adaptors should follow the small completion-adaptor closure pattern
+rather than trying to implement the full P2300 adaptor-closure model.
 
 Public callable factories and adaptors should be named function-object
 instances, not standalone free functions. Define a small `*_t` struct with

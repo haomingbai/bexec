@@ -26,7 +26,8 @@
 #define BEXEC_INCLUDE_BEXEC_STOP_TOKEN_HPP_
 
 #include <atomic>
-#include <bexec/detail/type_traits.hpp>
+#include <bexec/detail/spin_wait.hpp>
+#include <cassert>
 #include <concepts>
 #include <cstdint>
 #include <thread>
@@ -54,6 +55,10 @@ namespace detail {
 
 struct stop_state;
 
+struct empty_callback {
+  void operator()() const noexcept {}
+};
+
 struct stop_callback_record {
   // List linkage: plain fields, guarded by the stop-state spinlock.
   // prev_ptr is the address of the slot pointing at this record; nullptr
@@ -67,29 +72,6 @@ struct stop_callback_record {
 
   // Dispatch.
   void (*invoke)(stop_callback_record*) noexcept {nullptr};
-};
-
-inline void cpu_pause() noexcept {
-#if defined(__i386__) || defined(__x86_64__)
-  asm volatile("pause");
-#elif defined(__aarch64__) || defined(__arm__)
-  asm volatile("yield");
-#elif defined(__powerpc64__)
-  asm volatile("or 27,27,27");
-#endif
-}
-
-struct spin_wait {
-  static constexpr std::uint32_t yield_threshold = 20;
-  std::uint32_t count{0};
-
-  void wait() noexcept {
-    if (count++ < yield_threshold) {
-      cpu_pause();
-    } else {
-      std::this_thread::yield();
-    }
-  }
 };
 
 struct stop_state {
@@ -181,7 +163,7 @@ struct stop_state {
       unlock(prev);
       return;
     }
-    // Popped (or drained by ~inplace_stop_source): out of the list.
+    // The requester has already popped this record.
     std::thread::id notifier = requester_thread;  // plain read under lock
     unlock(prev);
 
@@ -303,21 +285,12 @@ class inplace_stop_source {
   inplace_stop_source(const inplace_stop_source&) = delete;
   inplace_stop_source& operator=(const inplace_stop_source&) = delete;
 
-  // A defensive drain only detaches records. Registrations borrow state_
-  // and must still be destroyed before the source, even after a stop.
+  // Registrations borrow the source, including during unregistration. A
+  // destructor cannot repair an outstanding registration by detaching it.
   ~inplace_stop_source() {
-    std::uint8_t prev = state_.lock();
-    while (state_.head != nullptr) {
-      detail::stop_callback_record* record = state_.head;
-      state_.head = record->next;
-      if (state_.head != nullptr) {
-        state_.head->prev_ptr = &state_.head;
-      }
-      record->prev_ptr = nullptr;  // mark removed
-      record->next = nullptr;
-      record->completed.store(true, std::memory_order_release);
-    }
-    state_.unlock(prev);
+    assert((state_.state.load(std::memory_order_relaxed) &
+            detail::stop_state::locked_bit) == 0);
+    assert(state_.head == nullptr);
   }
 
   /** @brief Returns a token connected to this source. */

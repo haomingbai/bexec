@@ -155,7 +155,7 @@ each child before `when_all`.
 the selected completion is transformed into a value completion via a callable,
 while non-selected completions pass through unchanged.
 
-The `completion_adaptor_sender` (defined in `detail/then.hpp`) wraps the upstream
+The `completion_adaptor_sender` (defined in `then.hpp`) wraps the upstream
 sender. When connected, it wraps the downstream receiver in a
 `completion_adaptor_receiver` that intercepts the selected completion kind:
 
@@ -372,6 +372,8 @@ completion in-place, then schedules final delivery through
 `get_scheduler(get_env(receiver))`. Connecting an `on` sender is ill-formed
 when that scheduler query is unavailable.
 
+The function objects `this_thread::sync_wait` and
+`this_thread::sync_wait_with_variant` can be passed to generic code directly.
 `bexec::this_thread::sync_wait(sender)` connects the sender to a receiver backed
 by a local `run_loop`. Value completion returns
 `std::optional<std::tuple<...>>`, stopped returns `std::nullopt`, and errors are

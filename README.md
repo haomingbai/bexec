@@ -9,6 +9,14 @@ subset with a member-customization API, environment-aware P2300-style
 completion signatures, small schedulers, in-place stop tokens, simple
 environment queries, sender factories/adaptors, and focused tests.
 
+## Upgrading to 0.3
+
+Recompile consumers with the new headers. Let the RAII association release
+its own scope count. The token no longer exposes `disassociate()`. Environment
+queries and `get_env()` must satisfy the nonthrowing contract, including any
+required copy. The two `this_thread` wait algorithms are function objects.
+Ordinary calls keep the same syntax.
+
 ## What It Is
 
 - A header-only C++20 library with an umbrella header at
@@ -58,6 +66,14 @@ environment queries, sender factories/adaptors, and focused tests.
   - sender awaiting through `as_awaitable` and
     `with_awaitable_senders<Promise>`;
   - synchronous single-pass `generator<T>`.
+
+## Upgrading to 0.3
+
+Recompile consumers with the new headers. Let the RAII association release
+its own scope count. The token no longer exposes `disassociate()`. Environment
+queries and `get_env()` must satisfy the nonthrowing contract, including any
+required copy. The two `this_thread` wait algorithms are function objects.
+Ordinary calls keep the same syntax.
 
 ## What It Is Not
 
@@ -115,8 +131,8 @@ side. stdexec is fetched with FetchContent and is only downloaded when the
 benchmarks are built.
 
 ```sh
-# Configure with benchmarks enabled (on by default for a top-level build).
-cmake -S . -B build
+# Configure with benchmarks enabled.
+cmake -S . -B build -DBEXEC_BUILD_BENCHMARKS=ON
 
 # Build every benchmark executable.
 cmake --build build --target bexec_benchmarks
@@ -165,7 +181,7 @@ include(FetchContent)
 FetchContent_Declare(
     bexec
     GIT_REPOSITORY https://github.com/haomingbai/bexec.git
-    GIT_TAG v0.2.0
+    GIT_TAG v0.3.0
 )
 FetchContent_MakeAvailable(bexec)
 target_link_libraries(your_target PRIVATE bexec::bexec)

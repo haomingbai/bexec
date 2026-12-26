@@ -12,6 +12,7 @@
 #include <bexec/sync_wait.hpp>
 #include <bexec/then.hpp>
 #include <exception>
+#include <functional>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
@@ -20,6 +21,18 @@
 #include "test_support.hpp"
 
 namespace bexec_tests {
+
+TEST(basic, waits_are_passable_function_objects) {
+  using namespace bexec::this_thread;
+  static_assert(std::same_as<decltype(sync_wait), const sync_wait_t>);
+  static_assert(std::same_as<decltype(sync_wait_with_variant),
+                             const sync_wait_with_variant_t>);
+  auto result = std::invoke(sync_wait, bexec::just());
+  EXPECT_TRUE(result.has_value());
+  auto values = std::invoke(sync_wait_with_variant, bexec::just(42));
+  ASSERT_TRUE(values);
+  EXPECT_EQ(std::get<0>(std::get<std::tuple<int>>(*values)), 42);
+}
 
 TEST(basic, sync_wait_value_error_and_stopped) {
   auto value = bexec::this_thread::sync_wait(bexec::just(1, 2));

@@ -14,6 +14,7 @@
 #define BEXEC_INCLUDE_BEXEC_DETAIL_COMPLETION_STORAGE_HPP_
 
 #include <bexec/detail/type_traits.hpp>
+#include <concepts>
 #include <exception>
 #include <optional>
 #include <type_traits>
@@ -21,6 +22,61 @@
 #include <variant>
 
 namespace bexec::detail {
+
+template <class Tuple>
+struct value_completion {
+  template <class... Args>
+    requires std::constructible_from<Tuple, Args...>
+  explicit value_completion(Args&&... args) noexcept(
+      std::is_nothrow_constructible_v<Tuple, Args...>)
+      : values(std::forward<Args>(args)...) {}
+  Tuple values;
+};
+
+template <class Error>
+struct error_completion {
+  template <class Arg>
+    requires std::constructible_from<Error, Arg>
+  explicit error_completion(Arg&& arg) noexcept(
+      std::is_nothrow_constructible_v<Error, Arg>)
+      : error(std::forward<Arg>(arg)) {}
+  Error error;
+};
+
+struct stopped_completion {};
+
+template <class Signature>
+struct completion_variant_alternative {
+  using type = type_list<>;
+};
+
+template <class... Args>
+struct completion_variant_alternative<set_value_t(Args...)> {
+  using type = type_list<value_completion<decayed_tuple<Args...>>>;
+};
+
+template <class Error>
+struct completion_variant_alternative<set_error_t(Error)> {
+  using type = type_list<error_completion<std::decay_t<Error>>>;
+};
+
+template <>
+struct completion_variant_alternative<set_stopped_t()> {
+  using type = type_list<stopped_completion>;
+};
+
+template <class Completions>
+struct completion_variant_type_list;
+
+template <class... Signatures>
+struct completion_variant_type_list<completion_signatures<Signatures...>> {
+  using type = unique_type_list_t<concat_type_lists_t<
+      typename completion_variant_alternative<Signatures>::type...>>;
+};
+
+template <class Completions>
+using completion_variant_t = variant_from_type_list_t<
+    typename completion_variant_type_list<Completions>::type>;
 
 // The alternative determines whether construction can throw. The variant's
 // in-place constructor itself need not be declared noexcept.

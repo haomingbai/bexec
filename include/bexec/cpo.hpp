@@ -10,8 +10,8 @@
  * @details
  * Re-exports the member-based customization point objects for starting
  * operations, connecting senders, delivering receiver completions,
- * scheduling, querying environments, associating scope work, and adapting
- * senders to awaitables.
+ * scheduling, querying environments, associating and spawning scope work, and
+ * adapting senders to awaitables.
  */
 
 #pragma once
@@ -21,6 +21,7 @@
 
 #include <bexec/associate.hpp>
 #include <bexec/awaitable.hpp>
+#include <bexec/counting_scope.hpp>
 #include <bexec/operation_state.hpp>
 #include <bexec/query.hpp>
 #include <bexec/receiver.hpp>

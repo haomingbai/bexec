@@ -9,8 +9,7 @@
  *
  * @details
  * Defines implementation-only stop-token wrappers and join helpers used by
- * public simple_counting_scope and counting_scope. Associated sender and spawn
- * machinery lives in detail/associate.hpp.
+ * public simple_counting_scope and counting_scope.
  */
 
 #pragma once
@@ -19,7 +18,7 @@
 #define BEXEC_INCLUDE_BEXEC_DETAIL_COUNTING_SCOPE_HPP_
 
 #include <bexec/completion_signatures.hpp>
-#include <bexec/detail/associate.hpp>
+#include <bexec/detail/scope_stop_token.hpp>
 #include <bexec/detail/type_traits.hpp>
 #include <bexec/receiver.hpp>
 #include <bexec/scheduler.hpp>
@@ -76,7 +75,7 @@ class scope_stop_sender {
   [[nodiscard]] static consteval auto get_completion_signatures() {
     // Match scope_stop_receiver::get_env(). Registering with the combined
     // token can add an error even if the original token alone cannot.
-    using child_env = env_with_scope_stop_token<remove_cvref_t<Env>>;
+    using child_env = env_with_scope_stop_token<std::remove_cvref_t<Env>>;
     using upstream = adaptor_upstream_t<Self, Sender>;
     if constexpr (sender_in<upstream, child_env>) {
       return bexec::completion_signatures_of_t<upstream, child_env>{};

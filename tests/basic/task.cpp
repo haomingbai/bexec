@@ -116,4 +116,46 @@ TEST(basic, task_coawait_error_rethrows) {
   EXPECT_TRUE(caught);
 }
 
+TEST(basic, task_connect_copies_an_lvalue_before_taking_the_frame) {
+  struct receiver : any_receiver {
+    receiver() = default;
+    receiver(receiver&&) noexcept = default;
+    receiver(const receiver&) { throw std::runtime_error("receiver copy"); }
+  };
+  receiver out;
+  auto child = lazy_value();
+  static_assert(!noexcept(bexec::connect(std::move(child), out)));
+  EXPECT_THROW((void)bexec::connect(std::move(child), out), std::runtime_error);
+  EXPECT_FALSE(child.done());
+  any_receiver copyable;
+  auto operation = bexec::connect(std::move(child), copyable);
+  EXPECT_TRUE(child.done());
+  bexec::start(operation);
+  EXPECT_EQ(copyable.state->signal, signal_kind::value);
+  EXPECT_EQ(copyable.state->int_value, 42);
+}
+
+TEST(basic, void_task_forwards_exceptions_to_manual_and_connected_callers) {
+  auto failure = []() -> bexec::task<void> {
+    throw std::runtime_error("void failure");
+    co_return;
+  };
+  auto child = failure();
+  child.start();
+  ASSERT_TRUE(child.done());
+  EXPECT_THROW(child.result(), std::runtime_error);
+
+  struct receiver : any_receiver {
+    void set_error(std::exception_ptr&& error) noexcept {
+      state->exception = std::move(error);
+    }
+  };
+  receiver out;
+  auto operation = bexec::connect(failure(), out);
+  bexec::start(operation);
+  ASSERT_TRUE(out.state->exception);
+  EXPECT_THROW(std::rethrow_exception(out.state->exception),
+               std::runtime_error);
+}
+
 }  // namespace bexec_tests

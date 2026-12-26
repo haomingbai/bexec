@@ -76,12 +76,12 @@ consteval bool schedule_values_supported(type_list<Values...>) {
 
 template <class Scheduler, class... Env>
 concept scheduling_target =
-    scheduler<remove_cvref_t<Scheduler>&> &&
+    scheduler<std::remove_cvref_t<Scheduler>&> &&
     valid_completion_signatures<sender_completion_signatures_t<
-        schedule_sender_for_t<remove_cvref_t<Scheduler>>, Env...>> &&
+        schedule_sender_for_t<std::remove_cvref_t<Scheduler>>, Env...>> &&
     schedule_values_supported(
         sender_unique_value_tuple_list_t<
-            schedule_sender_for_t<remove_cvref_t<Scheduler>>, Env...>{});
+            schedule_sender_for_t<std::remove_cvref_t<Scheduler>>, Env...>{});
 
 template <class ScheduleSender, class... Env>
 using schedule_errors_t = concat_type_lists_t<
@@ -93,8 +93,8 @@ using schedule_errors_t = concat_type_lists_t<
                       set_error_t(std::error_code)>>;
 
 template <class Env>
-using env_scheduler_t =
-    remove_cvref_t<decltype(bexec::get_scheduler(std::declval<const Env&>()))>;
+using env_scheduler_t = std::remove_cvref_t<decltype(bexec::get_scheduler(
+    std::declval<const Env&>()))>;
 
 template <class Receiver>
 using receiver_scheduler_t = env_scheduler_t<receiver_env_t<Receiver>>;

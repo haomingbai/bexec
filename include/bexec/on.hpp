@@ -14,9 +14,7 @@
 #define BEXEC_INCLUDE_BEXEC_ON_HPP_
 
 #include <bexec/completion_signatures.hpp>
-#include <bexec/concepts.hpp>
 #include <bexec/detail/completion_storage.hpp>
-#include <bexec/detail/config.hpp>
 #include <bexec/detail/manual_lifetime.hpp>
 #include <bexec/detail/schedule.hpp>
 #include <bexec/detail/type_traits.hpp>
@@ -25,6 +23,7 @@
 #include <bexec/receiver.hpp>
 #include <bexec/scheduler.hpp>
 #include <bexec/sender.hpp>
+#include <concepts>
 #include <exception>
 #include <optional>
 #include <tuple>
@@ -40,7 +39,7 @@ class starts_on_sender;
 namespace detail {
 
 template <class Scheduler, class Env>
-using scheduled_env_t = env_with_scheduler<Scheduler, remove_cvref_t<Env>>;
+using scheduled_env_t = env_with_scheduler<Scheduler, std::remove_cvref_t<Env>>;
 
 // The schedule sender sees the incoming environment. Only the child sees the
 // target scheduler added by starts_on_child_receiver.
@@ -399,12 +398,12 @@ class on_sender {
  */
 struct starts_on_t {
   template <detail::scheduling_target Scheduler, sender Sender>
-    requires std::constructible_from<detail::remove_cvref_t<Scheduler>,
+    requires std::constructible_from<std::remove_cvref_t<Scheduler>,
                                      Scheduler> &&
-             std::constructible_from<detail::remove_cvref_t<Sender>, Sender>
+             std::constructible_from<std::remove_cvref_t<Sender>, Sender>
   [[nodiscard]] auto operator()(Scheduler&& scheduler, Sender&& sender) const {
-    return starts_on_sender<detail::remove_cvref_t<Scheduler>,
-                            detail::remove_cvref_t<Sender>>{
+    return starts_on_sender<std::remove_cvref_t<Scheduler>,
+                            std::remove_cvref_t<Sender>>{
         std::forward<Scheduler>(scheduler), std::forward<Sender>(sender)};
   }
 };
@@ -414,12 +413,12 @@ struct starts_on_t {
  */
 struct on_t {
   template <detail::scheduling_target Scheduler, sender Sender>
-    requires std::constructible_from<detail::remove_cvref_t<Scheduler>,
+    requires std::constructible_from<std::remove_cvref_t<Scheduler>,
                                      Scheduler> &&
-             std::constructible_from<detail::remove_cvref_t<Sender>, Sender>
+             std::constructible_from<std::remove_cvref_t<Sender>, Sender>
   [[nodiscard]] auto operator()(Scheduler&& scheduler, Sender&& sender) const {
-    return on_sender<detail::remove_cvref_t<Scheduler>,
-                     detail::remove_cvref_t<Sender>>{
+    return on_sender<std::remove_cvref_t<Scheduler>,
+                     std::remove_cvref_t<Sender>>{
         std::forward<Scheduler>(scheduler), std::forward<Sender>(sender)};
   }
 };

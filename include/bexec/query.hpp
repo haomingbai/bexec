@@ -20,17 +20,41 @@
 #include <bexec/stop_token.hpp>
 #include <cstddef>
 #include <memory>
+#include <type_traits>
 #include <utility>
 
 namespace bexec {
+
+namespace detail {
+
+// Check the implicit conversion used by a by-value return, including a
+// potentially throwing copy from a reference. Prvalues need no move.
+template <class T>
+void accept_decayed(std::decay_t<T>) noexcept;
+
+template <class Env, class Tag>
+concept has_member_query =
+    requires(Env& env, const Tag& tag) { std::as_const(env).query(tag); };
+
+template <class Env, class Tag>
+concept nothrow_value_query = requires(Env& env, const Tag& tag) {
+  {
+    accept_decayed<decltype(std::as_const(env).query(tag))>(
+        std::as_const(env).query(tag))
+  } noexcept;
+};
+
+}  // namespace detail
 
 /**
  * @brief Query object used to obtain a stop token from a queryable object.
  */
 struct get_stop_token_t {
   template <class Env>
+    requires(!detail::has_member_query<Env, get_stop_token_t> ||
+             detail::nothrow_value_query<Env, get_stop_token_t>)
   constexpr auto operator()(Env&& env) const noexcept {
-    if constexpr (requires { std::as_const(env).query(*this); }) {
+    if constexpr (detail::has_member_query<Env, get_stop_token_t>) {
       return std::as_const(env).query(*this);
     } else {
       return never_stop_token{};
@@ -43,8 +67,10 @@ struct get_stop_token_t {
  */
 struct get_allocator_t {
   template <class Env>
+    requires(!detail::has_member_query<Env, get_allocator_t> ||
+             detail::nothrow_value_query<Env, get_allocator_t>)
   constexpr auto operator()(Env&& env) const noexcept {
-    if constexpr (requires { std::as_const(env).query(*this); }) {
+    if constexpr (detail::has_member_query<Env, get_allocator_t>) {
       return std::as_const(env).query(*this);
     } else {
       return std::allocator<std::byte>{};
@@ -58,7 +84,7 @@ struct get_allocator_t {
 struct get_scheduler_t {
   template <class Env>
     requires requires(Env&& env, const get_scheduler_t& self) {
-      std::as_const(env).query(self);
+      { std::as_const(env).query(self) } noexcept;
     }
   constexpr decltype(auto) operator()(Env&& env) const noexcept {
     return std::as_const(env).query(*this);
@@ -72,7 +98,7 @@ struct get_scheduler_t {
 struct get_delegation_scheduler_t {
   template <class Env>
     requires requires(Env&& env, const get_delegation_scheduler_t& self) {
-      std::as_const(env).query(self);
+      { std::as_const(env).query(self) } noexcept;
     }
   constexpr decltype(auto) operator()(Env&& env) const noexcept {
     return std::as_const(env).query(*this);

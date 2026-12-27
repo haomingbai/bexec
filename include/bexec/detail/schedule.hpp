@@ -21,7 +21,6 @@
 #include <bexec/sender.hpp>
 #include <concepts>
 #include <exception>
-#include <system_error>
 #include <tuple>
 #include <utility>
 
@@ -65,13 +64,10 @@ void start_schedule(manual_lifetime<Operation>& slot, StepReceiver out,
       });
 }
 
-// A scheduling step has no payload. Some schedulers report their status
-// through set_value(error_code). The raw schedule sender stays unchanged.
+// Only empty value completions can advance a scheduling step.
 template <class... Values>
 consteval bool schedule_values_supported(type_list<Values...>) {
-  return ((std::same_as<Values, std::tuple<>> ||
-           std::same_as<Values, std::tuple<std::error_code>>) &&
-          ...);
+  return (std::same_as<Values, std::tuple<>> && ...);
 }
 
 template <class Scheduler, class... Env>
@@ -84,13 +80,8 @@ concept scheduling_target =
             schedule_sender_for_t<std::remove_cvref_t<Scheduler>>, Env...>{});
 
 template <class ScheduleSender, class... Env>
-using schedule_errors_t = concat_type_lists_t<
-    set_error_signatures_from_type_list_t<
-        sender_error_types_t<ScheduleSender, Env...>>,
-    maybe_type_list_t<type_list_contains_v<std::tuple<std::error_code>,
-                                           sender_unique_value_tuple_list_t<
-                                               ScheduleSender, Env...>>,
-                      set_error_t(std::error_code)>>;
+using schedule_errors_t = set_error_signatures_from_type_list_t<
+    sender_error_types_t<ScheduleSender, Env...>>;
 
 template <class Env>
 using env_scheduler_t = std::remove_cvref_t<decltype(bexec::get_scheduler(
@@ -132,14 +123,6 @@ class schedule_receiver {
   }
 
   void set_value() noexcept { operation_->schedule_value(); }
-
-  void set_value(std::error_code status) noexcept {
-    if (status) {
-      set_error(std::move(status));
-    } else {
-      set_value();
-    }
-  }
 
   template <class Error>
   void set_error(Error&& error) noexcept {

@@ -25,6 +25,11 @@
 namespace bexec_tests {
 
 namespace {
+struct inline_scheduler {
+  auto schedule() const noexcept { return bexec::just(); }
+  bool operator==(const inline_scheduler&) const = default;
+};
+
 struct status_scheduler {
   std::error_code status;
   auto schedule() const noexcept { return bexec::just(status); }
@@ -69,7 +74,7 @@ struct env_data_scheduler {
 
 struct with_scheduler : any_receiver {
   auto get_env() const noexcept {
-    return bexec::env_with_scheduler{status_scheduler{}};
+    return bexec::env_with_scheduler{inline_scheduler{}};
   }
 };
 
@@ -108,11 +113,11 @@ TEST(basic, scheduling_checks_each_step_before_forming_storage) {
     static_assert(!bexec::sender_to<const Sender&, with_scheduler>);
     static_assert(!bexec::sender_to<group, with_scheduler>);
   };
-  check(bexec::starts_on(status_scheduler{}, metadata_only{}));
-  check(bexec::on(status_scheduler{}, metadata_only{}));
+  check(bexec::starts_on(inline_scheduler{}, metadata_only{}));
+  check(bexec::on(inline_scheduler{}, metadata_only{}));
   check(bexec::starts_on(metadata_scheduler{}, work{}));
   check(bexec::on(metadata_scheduler{}, work{}));
-  using returning = decltype(bexec::on(status_scheduler{}, work{}));
+  using returning = decltype(bexec::on(inline_scheduler{}, work{}));
   static_assert(bexec::sender_to<returning, with_scheduler>);
   static_assert(!bexec::sender_to<returning, no_return>);
   static_assert(!bexec::sender_to<join, no_return>);
@@ -122,13 +127,13 @@ TEST(basic, scheduling_rejects_invalid_environment_signatures) {
   using env = decltype(with_scheduler{}.get_env());
   static_assert(!bexec::sender_in<starts, env>);
   static_assert(!bexec::sender_in<round_trip, env>);
-  using start = decltype(bexec::starts_on(status_scheduler{}, unbound_only{}));
-  using back = decltype(bexec::on(status_scheduler{}, unbound_only{}));
+  using start = decltype(bexec::starts_on(inline_scheduler{}, unbound_only{}));
+  using back = decltype(bexec::on(inline_scheduler{}, unbound_only{}));
   static_assert(!bexec::sender_in<start, env>);
   static_assert(!bexec::sender_in<back, env>);
 
   using invalid_return = bexec::env_with_scheduler<data_scheduler>;
-  using returning = decltype(bexec::on(status_scheduler{}, bexec::just()));
+  using returning = decltype(bexec::on(inline_scheduler{}, bexec::just()));
   using join = decltype(std::declval<bexec::simple_counting_scope&>().join());
   static_assert(!bexec::sender_in<returning, invalid_return>);
   static_assert(!bexec::sender_in<join, invalid_return>);
@@ -165,34 +170,36 @@ TEST(basic, on_declares_the_return_scheduler_error) {
   EXPECT_EQ(out.state->int_value, 17);
 }
 
-TEST(basic, starts_on_accepts_status_and_propagates_failure) {
-  for (bool fail : {false, true}) {
-    const auto ec = fail ? std::make_error_code(std::errc::operation_canceled)
-                         : std::error_code{};
-    auto work = bexec::starts_on(status_scheduler{ec}, bexec::just(42));
-    using errors = bexec::error_types_of_t<decltype(work)>;
-    static_assert(
-        std::same_as<errors,
-                     std::variant<std::error_code, std::exception_ptr>>);
-    struct receiver : any_receiver {
-      std::error_code* observed;
-      using any_receiver::set_error;
-      void set_error(std::error_code error) noexcept {
-        *observed = error;
-        state->signal = signal_kind::error;
-      }
-    };
-    std::error_code observed;
-    receiver out{{}, &observed};
-    auto op = bexec::connect(std::move(work), out);
-    bexec::start(op);
-    EXPECT_EQ(out.state->signal,
-              fail ? signal_kind::error : signal_kind::value);
-    EXPECT_EQ(observed, ec);
-    if (!fail) {
-      EXPECT_EQ(out.state->int_value, 42);
-    }
-  }
+TEST(basic, scheduling_steps_reject_error_code_values) {
+  using work = decltype(bexec::just());
+  static_assert(bexec::scheduler<status_scheduler>);
+  static_assert(!std::invocable<bexec::starts_on_t, status_scheduler, work>);
+  static_assert(!std::invocable<bexec::on_t, status_scheduler, work>);
+
+  using env = bexec::env_with_scheduler<status_scheduler>;
+  using returning = decltype(bexec::on(inline_scheduler{}, work{}));
+  using join = decltype(std::declval<bexec::counting_scope&>().join());
+  static_assert(!bexec::sender_in<returning, env>);
+  static_assert(!bexec::sender_in<join, env>);
+  static_assert(!bexec::sender_to<returning, env_receiver<env>>);
+  static_assert(!bexec::sender_to<join, env_receiver<env>>);
+}
+
+TEST(basic, starts_on_preserves_an_error_code_from_the_child) {
+  const auto ec = std::make_error_code(std::errc::operation_canceled);
+  auto work = bexec::starts_on(inline_scheduler{},
+                               bexec::schedule(status_scheduler{ec}));
+  static_assert(std::same_as<bexec::error_types_of_t<decltype(work)>,
+                             std::variant<std::exception_ptr>>);
+  struct receiver {
+    std::error_code& value;
+    void set_value(std::error_code status) noexcept { value = status; }
+    void set_error(std::exception_ptr) noexcept { ADD_FAILURE(); }
+  };
+  std::error_code observed;
+  auto op = bexec::connect(std::move(work), receiver{observed});
+  bexec::start(op);
+  EXPECT_EQ(observed, ec);
 }
 
 TEST(basic, starts_on_defers_source_start) {

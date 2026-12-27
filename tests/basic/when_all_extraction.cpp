@@ -24,6 +24,7 @@
  */
 
 #include <bexec/completion_signatures.hpp>
+#include <bexec/counting_scope.hpp>
 #include <bexec/env.hpp>
 #include <bexec/just.hpp>
 #include <bexec/query.hpp>
@@ -283,6 +284,16 @@ static_assert(
 
 static_assert(!bexec::sender_to<wa_e1, throwing_move_receiver>);
 
+// Both the direct token and the combined scope token register without throwing.
+using stoppable_env = bexec::env_with_stop_token<>;
+using ready_group = decltype(bexec::when_all(bexec::just()));
+using scoped_group =
+    decltype(bexec::counting_scope::token{}.wrap(std::declval<ready_group>()));
+static_assert(std::same_as<bexec::error_types_of_t<ready_group, stoppable_env>,
+                           bexec::type_list<>>);
+static_assert(std::same_as<bexec::error_types_of_t<scoped_group, stoppable_env>,
+                           bexec::type_list<>>);
+
 struct env_choice {
   using completion_signatures =
       bexec::completion_signatures<bexec::set_value_t(int)>;
@@ -344,9 +355,8 @@ TEST(basic, when_all_reports_a_throwing_connection_in_an_empty_environment) {
 
 TEST(basic, when_all_preserves_connect_errors_with_nothrow_registration) {
   using group = decltype(bexec::when_all(failed_connection{}));
-  static_assert(
-      std::same_as<bexec::error_types_of_t<group, bexec::env_with_stop_token<>>,
-                   std::variant<std::exception_ptr>>);
+  static_assert(std::same_as<bexec::error_types_of_t<group, stoppable_env>,
+                             std::variant<std::exception_ptr>>);
   static_assert(bexec::detail::when_all_registration_nothrow_v<
                 bexec::inplace_stop_token>);
   struct receiver : any_receiver {

@@ -92,14 +92,24 @@ TEST(integration, sync_wait_preserves_environment_specific_values) {
 }
 
 TEST(integration, sync_wait_with_variant_keeps_group_recovery_alternatives) {
-  auto work =
-      bexec::when_all(bexec::just(1)) |
-      bexec::upon_error([](std::exception_ptr) noexcept { return 2.5; });
-  auto result = bexec::this_thread::sync_wait_with_variant(std::move(work));
+  auto wait = [](auto child) {
+    auto work =
+        bexec::when_all(std::move(child)) |
+        bexec::upon_error([](std::exception_ptr) noexcept { return 2.5; });
+    return bexec::this_thread::sync_wait_with_variant(std::move(work));
+  };
+  auto ready = wait(bexec::just(1));
+  static_assert(std::same_as<decltype(ready),
+                             std::optional<std::variant<std::tuple<int>>>>);
+  ASSERT_TRUE(ready);
+  EXPECT_EQ(std::get<0>(*ready), std::make_tuple(1));
+
+  // The wait environment exposes the potentially throwing child connection.
+  auto result = wait(legacy_wait_sender{});
   static_assert(std::variant_size_v<typename decltype(result)::value_type> ==
                 2);
   ASSERT_TRUE(result);
-  EXPECT_EQ(std::get<0>(std::get<std::tuple<int>>(*result)), 1);
+  EXPECT_EQ(std::get<std::tuple<int>>(*result), std::make_tuple(5));
 }
 
 namespace {

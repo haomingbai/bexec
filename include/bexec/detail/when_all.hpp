@@ -133,14 +133,12 @@ template <class... Senders>
 inline constexpr bool when_all_nothrow_v =
     (when_all_storage_nothrow_v<Senders> && ...);
 
-// Keep the existing exception channel for built-in stoppable environments.
 // Registration uses the original environment. Connection uses the child one.
 template <class Env, class RawEnv, class... Senders>
 inline constexpr bool when_all_nothrow_for_env_v = [] {
   using token = std::remove_cvref_t<decltype(bexec::get_stop_token(
       std::declval<const RawEnv&>()))>;
-  if constexpr (is_builtin_stoppable_token_v<token> ||
-                !when_all_registration_nothrow_v<token>) {
+  if constexpr (!when_all_registration_nothrow_v<token>) {
     return false;
   } else {
     return ((when_all_storage_nothrow_v<Senders, Env> &&

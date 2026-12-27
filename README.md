@@ -9,13 +9,18 @@ subset with a member-customization API, environment-aware P2300-style
 completion signatures, small schedulers, in-place stop tokens, simple
 environment queries, sender factories/adaptors, and focused tests.
 
-## Upgrading to 0.3
+## Upgrading to 0.4
 
-Recompile consumers with the new headers. Let the RAII association release
-its own scope count. The token no longer exposes `disassociate()`. Environment
-queries and `get_env()` must satisfy the nonthrowing contract, including any
-required copy. The two `this_thread` wait algorithms are function objects.
-Ordinary calls keep the same syntax.
+- `starts_on`, `on`, and `counting_scope::join` now follow the standard
+  empty-value completion contract for `schedule(sched)` (`set_value()`) and no
+  longer special-case `set_value(std::error_code)`. Callers using
+  status-in-value schedulers should adapt them explicitly before passing them
+  to these algorithms; direct `schedule(sched)` calls remain unchanged.
+- `when_all` now derives its `set_error_t(std::exception_ptr)` completion
+  signature uniformly across built-in and custom stop tokens, checking
+  downstream callback registration and probing child storage and `connect`
+  under `env_with_stop_token<Env>` without unconditionally adding
+  `std::exception_ptr` for built-in stop tokens.
 
 ## What It Is
 
@@ -66,14 +71,6 @@ Ordinary calls keep the same syntax.
   - sender awaiting through `as_awaitable` and
     `with_awaitable_senders<Promise>`;
   - synchronous single-pass `generator<T>`.
-
-## Upgrading to 0.3
-
-Recompile consumers with the new headers. Let the RAII association release
-its own scope count. The token no longer exposes `disassociate()`. Environment
-queries and `get_env()` must satisfy the nonthrowing contract, including any
-required copy. The two `this_thread` wait algorithms are function objects.
-Ordinary calls keep the same syntax.
 
 ## What It Is Not
 
@@ -181,7 +178,7 @@ include(FetchContent)
 FetchContent_Declare(
     bexec
     GIT_REPOSITORY https://github.com/haomingbai/bexec.git
-    GIT_TAG v0.3.0
+    GIT_TAG v0.4.0
 )
 FetchContent_MakeAvailable(bexec)
 target_link_libraries(your_target PRIVATE bexec::bexec)

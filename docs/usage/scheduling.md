@@ -58,6 +58,13 @@ Typical lifecycle:
 `scheduler.schedule()` to create a sender that completes on the scheduler's
 execution context.
 
+The `bexec::scheduler` concept leaves the sender's completion channels open.
+As with any sender, its author chooses which arguments travel through
+`set_value` and which errors travel through `set_error`. For example, a
+`set_value(std::error_code)` completion passes the code to a downstream
+`then` even when the code is nonzero. Calling `schedule` directly preserves
+that contract.
+
 ```cpp
 bexec::run_loop loop;
 auto sched = loop.get_scheduler();
@@ -96,25 +103,33 @@ through the call to `run()`.
 ```mermaid
 flowchart LR
     subgraph "starts_on"
-        SS_SCHED["schedule(target_sched)"] --> SS_CHILD["child_sender"]
-        SS_CHILD --> SS_R["receiver"]
+        SS_SCHED["schedule(target_sched)"] -->|"set_value()"| SS_CHILD["child_sender"]
+        SS_SCHED -->|error or stopped| SS_R["receiver"]
+        SS_CHILD --> SS_R
     end
 
     subgraph "on"
         ON_SOURCE["starts_on(target, child)"] --> STORE["Store result or exception"]
         STORE --> RETURN["schedule(caller)"]
-        RETURN -->|value| DELIVER["Deliver stored result"]
+        RETURN -->|"set_value()"| DELIVER["Deliver stored result"]
         RETURN -->|error or stopped| FAIL["Deliver return failure"]
         RETURN -->|setup throws| DIRECT["Deliver exception on current thread"]
     end
 ```
 
-A scheduling step accepts `set_value()` or `set_value(std::error_code)`.
-A zero status lets the step proceed. A nonzero status completes the adaptor
-with `set_error(std::error_code)` and skips the work for that step.
-Calling `schedule` directly preserves the scheduler's own signature.
-The adaptor checks the step's value types in the receiving environment.
-Other payload types are unsupported.
+`starts_on`, `on` and a deferred [scope join](counting-scopes.md#join)
+consume the schedule sender internally. Each scheduling step follows the
+P2300 completion protocol. Only `set_value()` lets the step proceed.
+`set_error(E)` reports an error and `set_stopped()` reports cancellation.
+The sender may omit any channel it never uses.
+
+The constraints reject any value signature with arguments, including
+`set_value(std::error_code)`. This applies to the target scheduler and
+to the receiver's return scheduler. If your scheduler sends a status as
+data, wrap it in a scheduler whose `schedule()` adapts the sender according
+to your application's policy. For instance, the wrapper can send
+`set_value()` for a zero code, `set_error(ec)` for other codes and forward
+`set_stopped()`. The child sender remains free to send values of its own.
 
 `sender_in` checks the signatures of the scheduling step and the child in
 their respective environments. For `on` and a counting scope's `join()`,
@@ -131,8 +146,8 @@ step reports that failure through `set_error(std::exception_ptr)`.
 
 ### `starts_on`
 
-`starts_on(scheduler, sender)` first completes `schedule(scheduler)`, then
-starts the child sender on that execution resource.
+`starts_on(scheduler, sender)` starts the child on the target execution
+resource when `schedule(scheduler)` sends `set_value()`.
 
 ```cpp
 auto s = bexec::starts_on(loop.get_scheduler(), bexec::just(7));

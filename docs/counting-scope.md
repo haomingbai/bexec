@@ -665,9 +665,9 @@ for bexec, referencing the algorithm by location.
    failure ordering states the failure-stronger/success-weaker rule inverted;
    the code is correct. This doc states the [atomics.order] rule correctly
    (failure may not be stronger than success).
-8. **Deferred join completion mechanism.** Not a deviation, recorded for the
-   implementer: like stdexec's `__join_state`, bexec's join
-   operation pre-computes its scheduler and completes by connecting
-   `schedule(scheduler_)` to a final receiver inside `complete_deferred()`;
-   the packed-word protocol only changes *when* `complete_deferred()` runs
-   (drain, sentinel observation, or inline path), never *how*.
+8. **Deferred join completion mechanism.** The join operation captures
+   the receiver's scheduler at connection. During the drain,
+   `complete_deferred()` starts `schedule(scheduler_)` with the same
+   [scheduling step protocol](usage/scheduling.md#starts_on-and-on) as
+   `on`. Its final receiver accepts `set_value()` and forwards scheduler
+   errors and stopped signals. An inline join bypasses this step.

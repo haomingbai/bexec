@@ -362,10 +362,16 @@ cover different parts of the protocol.
 
 ## Scheduling Adaptors And sync_wait
 
-`starts_on(scheduler, sender)` first starts `schedule(scheduler)`. When that
-scheduling sender completes successfully, it connects and starts the child
-sender. Schedule errors and stopped signals are forwarded to the downstream
-receiver.
+The `scheduler` concept permits any schedule sender. The shared
+[scheduling step](usage/scheduling.md#starts_on-and-on) in `starts_on`, `on`
+and deferred scope joins checks that every value completion has zero
+arguments. The step takes its scheduler error types from the sender's
+`set_error` signatures. A value's type or contents never select an error
+channel. This leaves interpretation of status values to the application.
+
+`starts_on(scheduler, sender)` first starts `schedule(scheduler)`. On
+`set_value()` it connects and starts the child sender. It forwards schedule
+errors and stopped signals to the downstream receiver.
 
 `on(scheduler, sender)` starts the child through `starts_on`, stores the child
 completion in-place, then schedules final delivery through

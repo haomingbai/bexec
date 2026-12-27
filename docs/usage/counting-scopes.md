@@ -188,13 +188,16 @@ scope.close();
 auto result = bexec::this_thread::sync_wait(scope.join());
 ```
 
-The receiver used with `join()` must expose `get_scheduler` through its
-environment. `this_thread::sync_wait(scope.join())` satisfies this requirement.
-An empty scope completes the join inline. A deferred join uses the receiver's
-scheduler when the last association is released. It follows the same
-[status rules as a scheduling step](scheduling.md#starts_on-and-on), forwards
-scheduler errors and stopped signals, and reports a thrown schedule or
-connect call as `set_error(std::exception_ptr)`.
+Connecting `join()` requires a receiver environment whose `get_scheduler`
+provides a scheduler that follows the
+[scheduling step protocol](scheduling.md#starts_on-and-on).
+This constraint applies even when the scope is empty and the join completes
+inline. `this_thread::sync_wait(scope.join())` supplies a suitable scheduler.
+
+For a deferred join, releasing the last association starts the receiver's
+schedule sender. The join completes on `set_value()` and forwards
+`set_error(E)` or `set_stopped()`. If creating or connecting the schedule
+sender throws, the join reports `set_error(std::exception_ptr)`.
 
 Every association needs a release path independent of the join. In
 `when_all(std::move(work), scope.join())`, an associated operation can keep

@@ -256,6 +256,10 @@ loop.run();
   `r.set_stopped()`.
 - Sender customization is member-only: `sender.connect(receiver)`.
 - Scheduler customization is member-only: `scheduler.schedule()`.
+  `starts_on`, `on` and deferred scope joins require
+  [scheduling steps](docs/usage/scheduling.md#starts_on-and-on) to send
+  `set_value()` without arguments on success. Direct `schedule` calls preserve
+  the sender's own payloads.
 - `repeat_until(factory, predicate)` uses a sender-producing factory. Reusing
   the same operation state across iterations is intentionally not supported.
 - `repeat_until` stores the most recent child value and forwards it when the

@@ -40,6 +40,10 @@ Available concepts:
 ### Using Concepts to Constrain Templates
 
 ```cpp
+#include <bexec/on.hpp>
+#include <concepts>
+#include <utility>
+
 // Constrain: T must be a sender whose value completion yields int
 template <bexec::sender Sender>
   requires std::same_as<
@@ -49,13 +53,19 @@ void consume_int(Sender&& sender) {
     // ...
 }
 
-// Constrain: S must be a scheduler
-template <bexec::scheduler Sched>
-void run_on(Sched scheduler, bexec::sender auto work) {
+// Check that the factory accepts the target and child.
+template <bexec::scheduler Sched, bexec::sender Work>
+  requires std::invocable<bexec::starts_on_t, Sched&, Work>
+void run_on(Sched scheduler, Work work) {
     auto s = bexec::starts_on(scheduler, std::move(work));
     // ...
 }
 ```
+
+`bexec::scheduler` alone leaves the schedule sender's value types open.
+`starts_on` requires [empty value completions](scheduling.md#starts_on-and-on)
+from that sender. The factory checks this before a receiver is known.
+Use `sender_in` and `sender_to` for the environment and connection checks.
 
 Scope-related concepts:
 

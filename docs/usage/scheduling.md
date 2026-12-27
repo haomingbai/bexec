@@ -229,6 +229,13 @@ if (result) {
 multiple value alternatives. It returns
 `std::optional<std::variant<std::tuple<...>, ...>>`.
 
+A recovery handler contributes a value alternative only if the upstream
+sender can report the corresponding error in the wait environment. For
+example, [`when_all(just(1))`](algorithms.md#when-the-group-can-report-an-exception)
+has no exception channel there. Adding an `upon_error` handler returning a
+`double` leaves only `std::tuple<int>` in the variant. A potentially throwing
+child connection would enable the handler and add `std::tuple<double>`.
+
 ```cpp
 auto result = bexec::this_thread::sync_wait_with_variant(multi_value_sender());
 if (result) {

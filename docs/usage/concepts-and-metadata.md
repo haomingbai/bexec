@@ -175,6 +175,11 @@ In these queries a potentially throwing child connection contributes an
 exception channel. The actual connection must also be nonthrowing whenever
 the declared signatures omit that channel.
 
+For [`when_all`](algorithms.md#when-the-group-can-report-an-exception),
+the downstream environment determines whether registering the stop
+callback can throw. Child storage and connection checks use the environment
+with the group's stop token. A stoppable token alone adds no error type.
+
 A sender with only metadata can participate in signature queries.
 `when_all` checks each child's indexed receiver when testing `sender_to`,
 so a metadata-only child keeps the group queryable and prevents connection.

@@ -78,14 +78,33 @@ receiver gets `set_error(std::exception_ptr)`. A failed child connection
 counts as one arrival. The remaining children still start and can observe
 the group's stop request.
 
-A metadata query without an environment describes storage. The environment
-query also checks registration and the child connection. It supplies the
-group's stop token to the child and includes `set_error(std::exception_ptr)`
-when `connect` can throw, even with an empty downstream environment.
-`inplace_stop_token` and the scope's combined token retain that channel
-regardless of registration and connection.
-
 Children may [query the same receiver concurrently](environments.md#concurrent-queries).
+
+### When the group can report an exception
+
+`when_all` preserves each child's error types in owned form. For a group
+`G`, `completion_signatures_of_t<G>` also includes
+`set_error_t(std::exception_ptr)` if the group can throw while storing
+child results or moving the stored values into the final tuple.
+
+`completion_signatures_of_t<G, Env>` additionally checks callback
+registration against the downstream stop token in `Env`. Each child sees
+the group's own stop token in `env_with_stop_token<Env>`. The group checks
+the child's signatures, storage and connection in that environment.
+Potentially throwing registration or connection adds the exception channel.
+The same rules apply to `inplace_stop_token`, a scope's combined token and
+custom tokens.
+
+```cpp
+using group = decltype(bexec::when_all(bexec::just()));
+using env = bexec::env_with_stop_token<>;
+static_assert(std::same_as<bexec::error_types_of_t<group, env>,
+                           bexec::type_list<>>);
+```
+
+Here the callback and the child connection are both nonthrowing. Replacing
+`just()` with a child whose `connect` can throw adds `std::exception_ptr`
+even if the child itself only declares `set_value()`.
 
 ### `when_all` vs `when_all_with_variant`
 

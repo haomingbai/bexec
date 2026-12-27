@@ -516,11 +516,24 @@ The final thread constructs the combined tuple under exception handling if
 moving an element can throw. A failed move delivers `set_error(exception_ptr)`.
 The original error is forwarded directly from its slot without another move.
 
-The internal error storage remains a `std::variant` so the operation can keep
-the first error until all children finish. That variant is not the public error
-completion shape. The downstream stop callback registration is stored in-place
-with its concrete callback type; the `when_all` operation does not allocate for
-cancellation propagation.
+**Deriving the error signatures.** The internal `std::variant` holds the
+first error until all children finish. Each owned child error type appears
+as a separate public error signature. The group adds `std::exception_ptr`
+once if it needs to report an exception from its own operations.
+
+Without an environment, the group checks only construction of the value
+and error slots and movement of stored values. Given a receiver environment
+`Env`, the group also checks construction of the downstream callback from
+the token in `Env`. It uses the same construction test for every token
+type. The operation stores the callback in place without allocating
+memory for cancellation propagation.
+
+The children see `env_with_stop_token<Env>`. In that environment, the group
+checks storage and probes each child's `connect` with a receiver that exposes
+the child environment. A potentially throwing connection contributes
+`std::exception_ptr` even when registration is nonthrowing. If the resulting
+signatures omit that error, the actual indexed child connections must also
+be nonthrowing.
 
 ## Counting Scopes And Spawn
 

@@ -1,6 +1,10 @@
 # Coroutines
 
-bexec provides three coroutine building blocks:
+[← Counting Scopes](counting-scopes.md) · [Usage Guide](index.md) · [Next: Concepts And Metadata →](concepts-and-metadata.md)
+
+If you prefer writing asynchronous control flow sequentially with `co_await`
+instead of chaining adaptors, bexec integrates senders directly with C++20
+coroutines. It provides three building blocks:
 
 - `task<T>` for lazy, single-result work.
 - `generator<T>` for synchronous single-pass iteration.
@@ -180,3 +184,8 @@ Its iterator dereferences to `const T&` and compares with
 The generator is single-pass and may be started only once. It supports object
 element types and synchronous `co_yield`; `co_await` is deliberately disabled.
 Exceptions raised by the generator body are rethrown by iteration.
+
+---
+
+**Next:** To constrain generic templates and inspect completion signatures at
+compile time, finish up with [Concepts And Metadata](concepts-and-metadata.md).

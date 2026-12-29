@@ -1,5 +1,12 @@
 # Scheduling
 
+[← Let Adaptors](let-adaptors.md) · [Usage Guide](index.md) · [Next: Algorithms →](algorithms.md)
+
+Senders themselves do not dictate *where* work runs — schedulers do. This
+chapter walks through bexec's local `run_loop`, how to schedule work onto it
+with `schedule`, `starts_on`, and `on`, and how to block for a result with
+`this_thread::sync_wait`.
+
 ## `run_loop`
 
 `run_loop` is a stack-owned FIFO scheduler whose queue stores operation pointers
@@ -242,3 +249,8 @@ if (result) {
     std::visit([](const auto& tuple) { /* ... */ }, *result);
 }
 ```
+
+---
+
+**Next:** [Algorithms](algorithms.md) covers running work concurrently with
+`when_all` and looping sequentially with `repeat_until`.

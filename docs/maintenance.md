@@ -22,7 +22,7 @@
 - `tests/test_support.*` and focused helper headers: shared receivers, test
   senders, and stress controls.
 - `examples/`: one compiled example case per feature area.
-- `docs/`: usage, design, maintenance, and roadmap documentation.
+- `docs/`: usage guide, chaptered design documentation, and maintenance guide.
 
 The library is currently header-only. Add `src/` only when there is a concrete
 need for separately compiled implementation. Keep implementation-only helper
@@ -268,7 +268,7 @@ behavior.
 ## Documentation Expectations
 
 Public API additions need Doxygen comments in the header and matching prose in
-`docs/usage/` or `docs/design.md`. If a feature intentionally diverges from
+`docs/usage/` or `docs/design/`. If a feature intentionally diverges from
 P2300, document that explicitly.
 
 ## Release Hygiene

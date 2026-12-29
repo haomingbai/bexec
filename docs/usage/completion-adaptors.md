@@ -1,8 +1,12 @@
 # Completion Adaptors
 
-`then`, `upon_error`, and `upon_stopped` are value-transforming adaptors. They
-convert one completion kind into a `set_value` completion. `into_variant`
-collapses multiple value completions into a single variant value.
+[← Sender Factories](sender-factories.md) · [Usage Guide](index.md) · [Next: Let Adaptors →](let-adaptors.md)
+
+Once you have a sender, you usually want to transform its result, turn an error
+into a fallback value, or recover from cancellation. That is what `then`,
+`upon_error`, and `upon_stopped` are for — each intercepts one completion kind
+and maps it to a `set_value` completion. `into_variant` collapses multiple
+value shapes into a single `std::variant`.
 
 All adaptors can be used as free functions or through pipe syntax.
 
@@ -152,3 +156,8 @@ auto s = bexec::into_variant(maybe_int_or_string());
 
 `when_all_with_variant` internally applies `into_variant` to each child sender
 before passing them to `when_all`.
+
+---
+
+**Next:** When a continuation needs to launch another *sender* (instead of
+returning a plain value), reach for [Let Adaptors](let-adaptors.md).

@@ -1,7 +1,12 @@
 # Sender Factories
 
-Sender factories create senders that complete immediately with predefined
-results. `just` and `just_error` own decayed copies of their arguments.
+[← Basic Sender/Receiver](basic-sender-receiver.md) · [Usage Guide](index.md) · [Next: Completion Adaptors →](completion-adaptors.md)
+
+Before building async pipelines, you need a way to start them. Sender factories
+create senders that complete immediately with predefined results — great for
+feeding initial inputs into a pipeline, returning fallback values, or testing.
+
+`just` and `just_error` own decayed copies of their arguments.
 An lvalue argument is copied directly into the sender. Connecting a copyable
 sender as a const lvalue copies its payload directly into the operation,
 so a potentially throwing move is never needed for that copy. Connecting
@@ -51,3 +56,9 @@ auto stopped_op = bexec::connect(
 bexec::start(stopped_op);
 // receiver receives set_stopped()
 ```
+
+---
+
+**Next:** [Completion Adaptors](completion-adaptors.md) explains how to
+transform results with `then`, `upon_error`, `upon_stopped`, and
+`into_variant`.

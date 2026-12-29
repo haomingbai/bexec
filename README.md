@@ -1,211 +1,47 @@
 # bexec
 
-bexec is a small C++20 sender/receiver concurrency library inspired by P2300.
-It is intended as a temporary, practical bridge while standardized C++26
-execution support becomes widely available in mainstream stable toolchains.
+bexec is a small, header-only C++20 sender/receiver concurrency library
+inspired by P2300. It gives you a clean, practical subset of execution
+primitives today while keeping the API simple, readable, and easy to build on.
 
-This is not a full P2300 implementation. The current code is a C++26-aligned
-subset with a member-customization API, environment-aware P2300-style
-completion signatures, small schedulers, in-place stop tokens, simple
-environment queries, sender factories/adaptors, and focused tests.
+It focuses on a member-based customization API, environment-aware completion
+signatures, local scheduling, cooperative cancellation, structured concurrency,
+counting scopes, and coroutine integration — without the compile-time weight or
+complexity of a full P2300 implementation.
 
-## Upgrading to 0.4
+## Features
 
-- `starts_on`, `on`, and `counting_scope::join` now follow the standard
-  empty-value completion contract for `schedule(sched)` (`set_value()`) and no
-  longer special-case `set_value(std::error_code)`. Callers using
-  status-in-value schedulers should adapt them explicitly before passing them
-  to these algorithms; direct `schedule(sched)` calls remain unchanged.
-- `when_all` now derives its `set_error_t(std::exception_ptr)` completion
-  signature uniformly across built-in and custom stop tokens, checking
-  downstream callback registration and probing child storage and `connect`
-  under `env_with_stop_token<Env>` without unconditionally adding
-  `std::exception_ptr` for built-in stop tokens.
-
-## What It Is
-
-- A header-only C++20 library with an umbrella header at
-  `include/bexec/bexec.hpp` and feature headers under `include/bexec/`.
-- Role-oriented public headers for operation states, receivers, senders,
-  schedulers, queries, and completion signatures.
-- A minimal sender/receiver vocabulary:
-  - `start`
-  - `connect`
-  - `schedule`
-  - `set_value`
-  - `set_error`
-  - `set_stopped`
-- Member-based customization. For example, `connect(sender, receiver)` calls
-  `sender.connect(receiver)`.
-- Basic sender factories and adaptors:
-  - `just`
-  - `just_error`
-  - `just_stopped`
-  - `then`
-  - `upon_error`
-  - `upon_stopped`
-  - `let_value`
-  - `let_error`
-  - `let_stopped`
-  - `into_variant`
-  - pipe syntax: `sender | then(fn)`
-- A stack-owned `run_loop` scheduler for `this_thread::sync_wait`, tests, and
-  small local scheduling scenarios.
-- Minimal `inplace_stop_source`, `inplace_stop_token`, and
-  `inplace_stop_callback`.
-- Minimal environment/query support with `get_env`, `query`,
-  `get_stop_token`, `get_allocator`, `get_scheduler`, and
-  `get_delegation_scheduler` tags.
-- `repeat_until` for sequential repetition using a sender factory.
-- `when_all` for structured startup, value aggregation, raw error delivery,
-  first-terminal stop propagation, and downstream cancellation propagation.
-- `when_all_with_variant` for child senders with multiple value alternatives.
-- `starts_on(scheduler, sender)` and `on(scheduler, sender)`.
-- Standard-style `simple_counting_scope`, `counting_scope`, public
-  `associate`, detached `spawn`, and `spawn_future` for scope-tracked eager
-  work.
-- `bexec::this_thread::sync_wait(sender)` and
-  `bexec::this_thread::sync_wait_with_variant(sender)`.
-- Coroutine integration:
-  - lazy, awaitable `task<T>` / `task<void>`;
-  - sender awaiting through `as_awaitable` and
-    `with_awaitable_senders<Promise>`;
-  - synchronous single-pass `generator<T>`.
-
-## What It Is Not
-
-- It is not a complete implementation of P2300.
-- It does not use `tag_invoke`.
-- It does not depend on `stdexec`.
-- It does not provide domains, bulk execution, `let_async_scope`, advanced
-  scheduler properties, or ABI-stable boundaries.
-- It does not provide the nonstandard `bexec::sync_wait` alias or
-  `on(sender, scheduler)` overload.
-
-## Build
-
-```sh
-cmake -S . -B build
-cmake --build build
-ctest --test-dir build --output-on-failure
-```
-
-Tests are built as feature targets rather than one monolithic executable.
-CTest registers `basic`, `integration`, and `stress` runs inside every feature:
-the corresponding sources live under `tests/basic/`, `tests/integration/`,
-and `tests/stress/`. The test build uses an installed GoogleTest package when
-available and otherwise downloads a pinned release. GoogleTest is neither
-located nor downloaded when `BEXEC_BUILD_TESTS=OFF`.
-
-```sh
-# Build all feature tests and independent-header compile checks.
-cmake --build build --target bexec_tests
-
-# Run all cases for one feature.
-ctest --test-dir build -L run_loop --output-on-failure
-
-# Run the bounded stress cases for every feature.
-ctest --test-dir build -L stress --output-on-failure
-
-# Increase stress iterations by a factor from 1 through 100.
-BEXEC_STRESS_MULTIPLIER=10 \
-  ctest --test-dir build -L stress --output-on-failure
-```
-
-The project builds tests and examples by default. Disable them with:
-
-```sh
-cmake -S . -B build -DBEXEC_BUILD_TESTS=OFF -DBEXEC_BUILD_EXAMPLES=OFF
-```
-
-## Benchmarks
-
-Benchmarks live under `benchmarks/`, one executable per feature. Every case
-comes in two flavors running the same logic — `.bexec` against this library
-and `.stdexec` against the [stdexec](https://github.com/NVIDIA/stdexec)
-reference implementation — so per-feature overheads can be compared side by
-side. stdexec is fetched with FetchContent and is only downloaded when the
-benchmarks are built.
-
-```sh
-# Configure with benchmarks enabled.
-cmake -S . -B build -DBEXEC_BUILD_BENCHMARKS=ON
-
-# Build every benchmark executable.
-cmake --build build --target bexec_benchmarks
-
-# Full timings; run from a Release build for meaningful numbers.
-./build/benchmarks/bexec_bench_just
-
-# All executables at once.
-cmake --build build --target bexec_benchmarks && \
-  ctest --test-dir build -L benchmark --output-on-failure
-```
-
-CTest registers each executable once in smoke mode (`--smoke` bounds the
-per-case work, so the run only proves the benchmarks still execute). Useful
-options accepted by every benchmark executable: `--filter=substr`,
-`--min-time-ms=N`, `--rounds=N`, `--list`.
-
-Where stdexec lacks a directly equivalent facility, the closest stdexec
-mechanism is used and the difference is noted in the benchmark source
-(`benchmarks/*.cpp`).
-
-## Use as a Dependency
-
-The exported target is always `bexec::bexec`. To use an installed copy with
-CMake:
-
-```cmake
-find_package(bexec CONFIG REQUIRED)
-target_link_libraries(your_target PRIVATE bexec::bexec)
-```
-
-The installed `bexec.pc` also supports pkg-config, either directly or through
-CMake:
-
-```cmake
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(BEXEC REQUIRED IMPORTED_TARGET bexec)
-target_link_libraries(your_target PRIVATE PkgConfig::BEXEC)
-```
-
-Source-based inclusion remains supported. Tests and examples default to off
-when bexec is a subproject:
-
-```cmake
-include(FetchContent)
-FetchContent_Declare(
-    bexec
-    GIT_REPOSITORY https://github.com/haomingbai/bexec.git
-    GIT_TAG v0.4.0
-)
-FetchContent_MakeAvailable(bexec)
-target_link_libraries(your_target PRIVATE bexec::bexec)
-```
-
-For a local checkout, `add_subdirectory(path/to/bexec)` provides the same
-target. Maintainers can generate both native packages with:
-
-```sh
-cmake -S . -B build/package \
-  -DBEXEC_BUILD_TESTS=OFF -DBEXEC_BUILD_EXAMPLES=OFF
-cpack --config build/package/CPackConfig.cmake -G DEB
-cpack --config build/package/CPackConfig.cmake -G RPM
-```
-
-## Formatting
-
-```sh
-scripts/format.sh
-```
-
-The formatter auto-detects existing source directories and applies Google C++
-style with `clang-format`.
-
-Naming intentionally follows the C++ standard library rather than Google C++
-names: use `snake_case` throughout, with trailing underscores for private data
-members.
+- **Header-only C++20** with an umbrella header at
+  [`include/bexec/bexec.hpp`](include/bexec/bexec.hpp) and focused,
+  self-contained headers under `include/bexec/`.
+- **Minimal sender/receiver vocabulary**: `start`, `connect`, `schedule`,
+  `set_value`, `set_error`, and `set_stopped`, customized directly through
+  member functions (no `tag_invoke`).
+- **Sender factories and adaptors** with pipe syntax (`sender | then(fn)`):
+  - Factories: `just`, `just_error`, `just_stopped`
+  - Completion adaptors: `then`, `upon_error`, `upon_stopped`, `into_variant`
+  - Continuation adaptors: `let_value`, `let_error`, `let_stopped`
+- **Structured algorithms**:
+  - `when_all` and `when_all_with_variant`
+  - `repeat_until(factory, predicate)`
+- **Scheduling and blocking waits**:
+  - Stack-owned, intrusive FIFO `run_loop`
+  - `starts_on(scheduler, sender)` and `on(scheduler, sender)`
+  - `bexec::this_thread::sync_wait` and
+    `bexec::this_thread::sync_wait_with_variant`
+- **Cancellation and environments**:
+  - `inplace_stop_source`, `inplace_stop_token`, `inplace_stop_callback`, and
+    `never_stop_token`
+  - `get_env`, `query`, `get_stop_token`, `get_allocator`, `get_scheduler`, and
+    `get_delegation_scheduler`
+- **Async scopes**:
+  - `simple_counting_scope` and `counting_scope`
+  - `associate`, detached `spawn`, and `spawn_future`
+- **Coroutines**:
+  - Lazy, awaitable `task<T>` / `task<void>`
+  - Sender awaiting through `as_awaitable` and
+    `with_awaitable_senders<Promise>`
+  - Synchronous single-pass `generator<T>`
 
 ## Quick Examples
 
@@ -246,44 +82,145 @@ loop.finish();
 loop.run();
 ```
 
-## Current Limitations
+## Build And Test
 
-- Receiver customization is member-only and terminal receiver members must be
-  `noexcept`: `r.set_value(...)`, `r.set_error(error)`, and
-  `r.set_stopped()`.
-- Sender customization is member-only: `sender.connect(receiver)`.
-- Scheduler customization is member-only: `scheduler.schedule()`.
-  `starts_on`, `on` and deferred scope joins require
-  [scheduling steps](docs/usage/scheduling.md#starts_on-and-on) to send
-  `set_value()` without arguments on success. Direct `schedule` calls preserve
-  the sender's own payloads.
-- `repeat_until(factory, predicate)` uses a sender-producing factory. Reusing
-  the same operation state across iterations is intentionally not supported.
-- `repeat_until` stores the most recent child value and forwards it when the
-  predicate returns true.
+```sh
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+Tests are organized by feature target, with `basic`, `integration`, and
+`stress` suites under `tests/basic/`, `tests/integration/`, and
+`tests/stress/`. The build uses an installed GoogleTest package when available
+and otherwise downloads a pinned release (skipped when `BEXEC_BUILD_TESTS=OFF`).
+
+```sh
+# Build all feature tests and self-contained header compile checks.
+cmake --build build --target bexec_tests
+
+# Run all cases for one feature.
+ctest --test-dir build -L run_loop --output-on-failure
+
+# Run bounded stress cases across every feature.
+ctest --test-dir build -L stress --output-on-failure
+
+# Scale stress iterations (1..100).
+BEXEC_STRESS_MULTIPLIER=10 \
+  ctest --test-dir build -L stress --output-on-failure
+```
+
+Tests and examples are built by default. To disable them:
+
+```sh
+cmake -S . -B build -DBEXEC_BUILD_TESTS=OFF -DBEXEC_BUILD_EXAMPLES=OFF
+```
+
+## Use as a Dependency
+
+The exported CMake target is always `bexec::bexec`.
+
+With an installed package:
+
+```cmake
+find_package(bexec CONFIG REQUIRED)
+target_link_libraries(your_target PRIVATE bexec::bexec)
+```
+
+With pkg-config:
+
+```cmake
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(BEXEC REQUIRED IMPORTED_TARGET bexec)
+target_link_libraries(your_target PRIVATE PkgConfig::BEXEC)
+```
+
+With `FetchContent` (tests and examples default to off when used as a
+subproject):
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(
+    bexec
+    GIT_REPOSITORY https://github.com/haomingbai/bexec.git
+    GIT_TAG v0.4.0
+)
+FetchContent_MakeAvailable(bexec)
+target_link_libraries(your_target PRIVATE bexec::bexec)
+```
+
+For a local checkout, `add_subdirectory(path/to/bexec)` exports the same
+target. Native packages can be generated with:
+
+```sh
+cmake -S . -B build/package \
+  -DBEXEC_BUILD_TESTS=OFF -DBEXEC_BUILD_EXAMPLES=OFF
+cpack --config build/package/CPackConfig.cmake -G DEB
+cpack --config build/package/CPackConfig.cmake -G RPM
+```
+
+## Benchmarks
+
+Benchmarks live under `benchmarks/`, one executable per feature. Each case runs
+two implementations of the same logic — `.bexec` and `.stdexec` against
+[stdexec](https://github.com/NVIDIA/stdexec) — so per-feature overheads can be
+compared side by side. `stdexec` is fetched via `FetchContent` only when
+benchmarks are enabled.
+
+```sh
+cmake -S . -B build -DBEXEC_BUILD_BENCHMARKS=ON
+cmake --build build --target bexec_benchmarks
+
+# Full timings (prefer a Release build for meaningful numbers).
+./build/benchmarks/bexec_bench_just
+
+# Smoke run across all benchmark executables.
+ctest --test-dir build -L benchmark --output-on-failure
+```
+
+Every benchmark executable accepts `--filter=substr`, `--min-time-ms=N`,
+`--rounds=N`, and `--list`.
+
+## Scope And Design Choices
+
+bexec intentionally stays compact:
+
+- It does not use `tag_invoke` and does not depend on `stdexec`.
+- Customization is member-only: `sender.connect(receiver)`,
+  `scheduler.schedule()`, `op.start()`, and `noexcept` terminal members on
+  receivers (`set_value`, `set_error`, `set_stopped`).
+- It omits domains, bulk execution, `let_async_scope`, advanced scheduler
+  properties, ABI-stable boundaries, the nonstandard `bexec::sync_wait` alias,
+  and the `on(sender, scheduler)` overload.
+- `starts_on`, `on`, and deferred scope joins follow the standard empty-value
+  completion contract (`set_value()`) for scheduling steps. Direct
+  `schedule(sched)` calls preserve whatever payload the scheduler sends.
 - `when_all()` and `when_all_with_variant()` require at least one child sender.
-- Plain `when_all` requires each child to have at most one value completion
-  alternative. Use `when_all_with_variant` when a child has multiple possible
-  value shapes.
-- `associate(sender, token)` is a pipeable sender adaptor that adds a possible
-  `set_stopped()` completion when association is rejected.
-  `spawn(sender, token, env)` and `spawn_future(sender, token, env)` are
-  independent scope consumers: each connects its wrapped child before trying
-  to associate it, but starts that child only after association succeeds.
-  `spawn` accepts detached senders that complete only with `set_value()` and/or
-  `set_stopped()`.
-  `spawn_future` returns a move-only sender that consumes the stored result.
-  Destroying that returned sender before the child completes requests stop for
-  the child. Join receivers must expose `get_scheduler` through their
-  environment.
-- Exception handling is decided entirely at compile time from the `noexcept`
-  properties of template arguments (`if constexpr`). Receiver set_x members are
-  `noexcept` contracts; value-construction and user-callable paths are wrapped
-  in `try`/`catch` only when the involved types are not statically `noexcept`,
-  translating a thrown exception into `set_error(std::exception_ptr)`.
-  Adaptors that wrap a child `connect`/`start` capture exceptions the same way.
-  The library does not track whether exceptions are enabled at compile time;
-  building with exceptions disabled is the user's responsibility and is not
-  guaranteed to compile.
+  Plain `when_all` allows at most one value alternative per child; use
+  `when_all_with_variant` otherwise.
+- `repeat_until(factory, predicate)` takes a sender-producing factory rather
+  than restarting a single operation state, and forwards the last child value
+  when the predicate returns `true`.
+- Exception handling is driven statically by `noexcept` properties using
+  `if constexpr`; throwing paths are wrapped to deliver
+  `set_error(std::exception_ptr)` only when the involved operations can throw.
+  Building with exceptions disabled is not guaranteed to compile.
 
-See `docs/usage/`, `docs/design.md`, and `docs/maintenance.md` for details.
+## Formatting
+
+```sh
+scripts/format.sh
+```
+
+The formatter applies Google C++ layout rules with `clang-format`. Naming
+follows standard-library style: `snake_case` throughout, with trailing
+underscores for private data members.
+
+## Documentation
+
+- [Usage Tutorial](docs/usage/index.md) — step-by-step guide from basic
+  sender/receiver usage to scheduling, scopes, and coroutines.
+- [Design Documentation](docs/design/index.md) — architecture, protocol
+  specifications, and implementation rationale.
+- [Maintenance Guide](docs/maintenance.md) — code layout, conventions, testing,
+  and release hygiene.

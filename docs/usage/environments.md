@@ -1,8 +1,11 @@
 # Environments
 
-The environment model allows receivers to expose a query interface through which
-algorithms and adaptors retrieve contextual information such as stop tokens,
-allocators, and schedulers.
+[← Stop Tokens](stop-tokens.md) · [Usage Guide](index.md) · [Next: Counting Scopes →](counting-scopes.md)
+
+Stop tokens, allocators, and schedulers are contextual — they flow *from* the
+receiver *up* to the senders connected to it. Environments are the lightweight
+query objects that carry that context without forcing every adaptor to take
+extra parameters.
 
 ## Basic Queries
 
@@ -107,3 +110,8 @@ and query shared objects through the returned environments. Support concurrent
 reads and synchronize writes to shared caches, counters and lazy state. Each
 branch finishes its queries before sending its terminal signal. The parent
 receiver still receives one terminal signal.
+
+---
+
+**Next:** [Counting Scopes](counting-scopes.md) explains how to track and join
+dynamically spawned work.

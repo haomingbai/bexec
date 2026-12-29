@@ -1,7 +1,13 @@
 # Basic Sender/Receiver
 
-A sender is connected to a receiver to produce an operation state. Starting the
-operation eventually delivers exactly one terminal signal to the receiver:
+[← Usage Guide](index.md) · [Next: Sender Factories →](sender-factories.md)
+
+Every operation in bexec follows a simple two-step pattern: first you
+**connect** a sender to a receiver to get an operation state, and then you
+**start** that operation state. Nothing runs until `start()` is called.
+
+When the work finishes, the operation delivers exactly one terminal signal to
+the receiver:
 
 - `set_value(args...)` — success with values
 - `set_error(error)` — an error occurred
@@ -83,3 +89,8 @@ the user-defined receiver type itself holds shared state.
 
 Operation states are single-start objects. Starting an operation more than once
 is outside the supported contract.
+
+---
+
+**Next:** [Sender Factories](sender-factories.md) shows how to create senders
+with `just`, `just_error`, and `just_stopped`.

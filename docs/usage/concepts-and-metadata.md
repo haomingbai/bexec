@@ -1,8 +1,11 @@
 # Concepts And Metadata
 
-bexec provides C++20 concepts for constraining sender, receiver, and other roles
-in template code, along with completion signature introspection utilities for
-compile-time inspection and transformation of sender completion signatures.
+[← Coroutines](coroutines.md) · [Usage Guide](index.md)
+
+When you start writing your own generic adaptors, factories, or helper
+functions, you will want to constrain template parameters and inspect what
+values, errors, or stop signals a sender can produce. bexec provides C++20
+concepts and completion-signature introspection utilities for exactly that.
 
 ## Concepts
 
@@ -217,3 +220,8 @@ sigs::for_each([]<class Sig>(Sig*) {
 |------|---------|
 | `bexec::variant_or_empty<Ts...>` | `std::variant<Ts...>` when non-empty, otherwise `type_list<>` |
 | `bexec::single_type<T>` | Extracts identity from a single type (used for error type extraction) |
+
+---
+
+You have reached the end of the usage guide. For internals and protocol
+specifications, see the [Design Documentation](../design/index.md).

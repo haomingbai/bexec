@@ -17,7 +17,7 @@
  * as the stop flag (bit 0: stop requested, bit 1: lock held), so the hot read
  * stop_requested() stays a single lock-free acquire load and no mutex or
  * futex exists anywhere on the stop-token path. Callbacks execute with the
- * lock open. See docs/stop-token.md for the full protocol specification.
+ * lock open. See docs/design/stop-token.md for the full protocol specification.
  */
 
 #pragma once

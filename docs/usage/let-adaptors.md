@@ -1,9 +1,13 @@
 # Let Adaptors
 
-`let_value`, `let_error`, and `let_stopped` are continuation adaptors. Unlike
-`then`/`upon_*`, the callable passed to a let adaptor must return a **sender**
-rather than a value. This makes them suitable for fanning out an upstream value
-to multiple downstream paths, or for launching async child operations.
+[← Completion Adaptors](completion-adaptors.md) · [Usage Guide](index.md) · [Next: Scheduling →](scheduling.md)
+
+While `then` and `upon_*` expect your callable to return a plain value,
+`let_value`, `let_error`, and `let_stopped` expect it to return another
+**sender**. That sender is connected and started immediately, and its result
+becomes the output of the pipeline. This is how you sequence dynamic async
+work, perform async error recovery, or fan a single result out to multiple
+branches.
 
 ## Execution Model
 
@@ -225,3 +229,8 @@ example, a factory returning `just(1)` can omit this channel, while a
 nonthrowing factory returning a sender with a throwing `connect` needs it.
 An exception connecting the upstream sender propagates to the caller of
 `connect` before the operation starts.
+
+---
+
+**Next:** So far everything has run synchronously. [Scheduling](scheduling.md)
+introduces `run_loop`, `starts_on`, `on`, and `sync_wait`.

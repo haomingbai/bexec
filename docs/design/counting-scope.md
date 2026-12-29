@@ -1,5 +1,7 @@
 # Counting Scopes And Spawn
 
+[← Stop Tokens](stop-token.md) · [Design Index](index.md) · [Next: Coroutines →](coroutines.md)
+
 `simple_counting_scope` and `counting_scope` maintain an association count and
 a small state machine. `close()` prevents new associations, and `join()`
 completes after the count reaches zero. Starting a join does not immediately
@@ -668,6 +670,6 @@ for bexec, referencing the algorithm by location.
 8. **Deferred join completion mechanism.** The join operation captures
    the receiver's scheduler at connection. During the drain,
    `complete_deferred()` starts `schedule(scheduler_)` with the same
-   [scheduling step protocol](usage/scheduling.md#starts_on-and-on) as
+   [scheduling step protocol](../usage/scheduling.md#starts_on-and-on) as
    `on`. Its final receiver accepts `set_value()` and forwards scheduler
    errors and stopped signals. An inline join bypasses this step.

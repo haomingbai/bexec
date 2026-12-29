@@ -1,8 +1,14 @@
 # Counting Scopes
 
-Counting scopes track outstanding associated work. `simple_counting_scope` tracks
-an association count; `counting_scope` adds cooperative cancellation via
-`request_stop()`.
+[← Environments](environments.md) · [Usage Guide](index.md) · [Next: Coroutines →](coroutines.md)
+
+Static algorithms like `when_all` work great when you know all child senders up
+front. When work is launched dynamically and you still need structured lifetime
+guarantees — wait until everything finishes, and optionally cancel it — use a
+counting scope.
+
+`simple_counting_scope` tracks an association count; `counting_scope` adds
+cooperative cancellation via `request_stop()`.
 
 ## Scope State Machine
 
@@ -235,3 +241,8 @@ association or a set join-running bit triggers `std::terminate()`.
 bexec::counting_scope scope;        // with cancellation support
 bexec::simple_counting_scope scope; // count only
 ```
+
+---
+
+**Next:** [Coroutines](coroutines.md) shows how to write sender-based workflows
+in natural sequential style with `co_await`.

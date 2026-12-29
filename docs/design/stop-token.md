@@ -1,5 +1,7 @@
 # Stop Token Model
 
+[← Scheduling And Algorithms](scheduling-and-algorithms.md) · [Design Index](index.md) · [Next: Counting Scopes →](counting-scope.md)
+
 `inplace_stop_source`, `inplace_stop_token`, and `inplace_stop_callback` provide
 a small callback-based stop mechanism. Callback records are stored intrusively
 inside `inplace_stop_callback`; registration does not allocate and the source

@@ -1,5 +1,12 @@
 # Algorithms
 
+[← Scheduling](scheduling.md) · [Usage Guide](index.md) · [Next: Stop Tokens →](stop-tokens.md)
+
+With individual senders and schedulers in hand, you can combine them into
+higher-level control flow: `when_all` runs multiple senders together and joins
+their results, while `repeat_until` loops sequentially until a predicate is
+satisfied.
+
 ## `when_all`
 
 `when_all(a, b, ...)` starts all child senders and completes after all started
@@ -216,3 +223,8 @@ the factory itself is `noexcept`. The loop reuses that channel if the child
 already declares it. Metadata uses the downstream environment. A child
 whose actual receiver makes `connect` potentially throwing must have an
 exception channel in that environment, or compilation fails.
+
+---
+
+**Next:** To cancel running work cooperatively across branches, read
+[Stop Tokens](stop-tokens.md).

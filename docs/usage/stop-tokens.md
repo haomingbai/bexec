@@ -1,8 +1,11 @@
 # Stop Tokens
 
+[← Algorithms](algorithms.md) · [Usage Guide](index.md) · [Next: Environments →](environments.md)
+
+Real concurrency code needs a clean way to ask in-flight work to stop.
 bexec provides `inplace_stop_source`, `inplace_stop_token`, and
-`inplace_stop_callback` for cooperative cancellation. These types follow the
-C++26 `std::inplace_stop_*` model.
+`inplace_stop_callback` for lightweight, allocation-free cooperative
+cancellation following the C++26 `std::inplace_stop_*` model.
 
 ## Basic Usage
 
@@ -65,3 +68,8 @@ When an external request reaches `when_all`, the group counts the forwarder
 until its internal stop request returns. The last participant delivers the
 result, possibly on the cancelling thread before the outer request returns.
 Keep the external source alive through that call.
+
+---
+
+**Next:** [Environments](environments.md) shows how stop tokens, allocators,
+and schedulers are threaded through a sender graph.

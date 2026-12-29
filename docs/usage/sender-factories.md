@@ -6,13 +6,6 @@ Before building async pipelines, you need a way to start them. Sender factories
 create senders that complete immediately with predefined results — great for
 feeding initial inputs into a pipeline, returning fallback values, or testing.
 
-`just` and `just_error` own decayed copies of their arguments.
-An lvalue argument is copied directly into the sender. Connecting a copyable
-sender as a const lvalue copies its payload directly into the operation,
-so a potentially throwing move is never needed for that copy. Connecting
-an rvalue moves its payload. Passing another sender as an argument stores
-that sender as a value or error.
-
 ## `just`
 
 `just(values...)` completes synchronously with `set_value(values...)`.
@@ -56,6 +49,18 @@ auto stopped_op = bexec::connect(
 bexec::start(stopped_op);
 // receiver receives set_stopped()
 ```
+
+## Ownership and Reuse
+
+`just` and `just_error` store decayed copies of their arguments (including if
+you pass another sender — it is stored as a plain value or error, not
+connected).
+
+- **Connecting as an rvalue** (`connect(std::move(s), r)`) moves the stored
+  payload into the operation state, so move-only types work naturally.
+- **Connecting as a const lvalue** (`connect(s, r)`) copies a copyable sender's
+  payload directly into the operation state, letting you connect the same
+  sender more than once without an intermediate move.
 
 ---
 

@@ -10,6 +10,30 @@ counting scope.
 `simple_counting_scope` tracks an association count; `counting_scope` adds
 cooperative cancellation via `request_stop()`.
 
+## A Typical Scope Workflow
+
+Using a scope follows four steps: create the scope, get a token to attach work,
+close the scope when no more work should enter, and wait on `scope.join()`
+before the scope is destroyed:
+
+```cpp
+bexec::counting_scope scope;
+auto token = scope.get_token();
+
+// Launch fire-and-forget work tracked by the scope
+bexec::spawn(bexec::just() | bexec::then([]() noexcept {
+    // ...
+}), token);
+
+// Or launch work whose result you want later
+auto future = bexec::spawn_future(bexec::just(42), token);
+auto result = bexec::this_thread::sync_wait(std::move(future));
+
+// Stop accepting new work and wait for everything in flight to finish
+scope.close();
+(void)bexec::this_thread::sync_wait(scope.join());
+```
+
 ## Scope State Machine
 
 ```mermaid
@@ -33,38 +57,33 @@ stateDiagram-v2
     joined --> [*]
 ```
 
-### Creating a Scope and Token
-
-```cpp
-bexec::counting_scope scope;
-auto token = scope.get_token();
-```
-
-Work is associated with the scope through a scope token.
-
 ## `associate`
 
-`associate(sender, token)` is a pipeable sender adaptor. It wraps the child
-with the token and attempts to obtain a scope association. The returned sender
-is intentionally unspecified; a successful association is owned until its
-connected operation is destroyed. If the scope rejects the association,
-starting that operation completes the receiver with `set_stopped()` and does
-not connect or start the child.
-
-Both built-in scope tokens copy an lvalue child into the adaptor. Connecting
-the adaptor as an rvalue consumes that stored child directly. Connecting
-a copyable adaptor as a const lvalue first copies it and acquires a separate
-association. Moving the adaptor itself can throw if moving its child can
-throw. If child connection throws, the consumed child is destroyed before
-its association is released, and the exception propagates from `connect`.
-A signature query needs only the wrapped sender's metadata. `sender_to`
-also checks that the wrapped child can connect in the receiver's environment.
+`associate(sender, token)` is a pipeable sender adaptor that ties a sender's
+lifetime to a scope without heap allocation:
 
 ```cpp
 auto associated = bexec::just(42) | bexec::associate(token);
 auto result = bexec::this_thread::sync_wait(std::move(associated));
-// result contains 42 when the scope accepted the association.
+// result contains 42 when the scope accepted the association
 ```
+
+When `associate` runs, it wraps the child with `token` and tries to acquire an
+association. If the scope accepts it, the association stays alive until the
+connected operation state is destroyed. If the scope rejects it (e.g., after
+`close()`), starting the operation completes with `set_stopped()` without
+connecting or starting the child.
+
+Ownership and connection details:
+
+- Both built-in scope tokens copy an lvalue child into the adaptor. Connecting
+  as an rvalue consumes that child directly; connecting a copyable adaptor as a
+  const lvalue copies it and acquires a separate association.
+- Moving the adaptor can throw if moving its child can throw. If connecting the
+  child throws, the consumed child is destroyed before the association is
+  released, and the exception propagates from `connect`.
+- A signature query needs only the wrapped sender's metadata; `sender_to` also
+  checks that the wrapped child can connect in the receiver's environment.
 
 ## `spawn`
 

@@ -10,30 +10,18 @@ open and joining.
 `counting_scope` additionally owns an `inplace_stop_source`; its token wraps
 child senders so scope stop requests are visible through `get_stop_token`.
 
-## Why a single packed word
+## Design Rationale: Single Packed Word
 
-Same-protocol probes measured bexec's counting scope 23–39% slower than
-stdexec: `spawn_just` +39%, `join_empty` +38%, `associate_cycle` +23%. The root
-cause is structural: the old bexec implementation kept **three separate
-atomics** — `state_`, `count_`, and the `joiners_` Treiber stack (plus the
-`unused_` flag) — so every associate/disassociate performed multiple
-read-modify-write operations on different words, and the "count reached zero"
-and "state says joining" decisions lived in different locations with a window
-between them. stdexec instead packs `(count << 3) | state` into a single
-`atomic<std::size_t>`, so each decision is validated by one CAS. The
-recommended fix is to pack `state_ + count_` into one word; expected recovery
-20–40%.
+bexec packs the association count and scope state bits into a single
+`std::atomic<std::size_t>` (`(count << 3) | state`) rather than splitting them
+across separate atomics.
 
-With everything in one word, each RMW validates the *entire* `(count, state)`
-pair with a single CAS, the transient states that the old multi-atomic version
-had to defensively re-check become unrepresentable, and the
-associate/disassociate hot path shrinks to one RMW each.
-
-This section specifies the packed-atomic concurrency protocol completely, so
-that `include/bexec/counting_scope.hpp` can be rewritten from it alone. The
-public API (`simple_counting_scope`, `association`, `token`, `join_sender`,
-`counting_scope`, `spawn`, `spawn_future`) is kept separate from this packed
-representation. Association release is owned by RAII `association` objects.
+With everything in one word, every read-modify-write validates the *entire*
+`(count, state)` pair in a single CAS: transient windows between "count reached
+zero" and "state says joining" become unrepresentable, and the
+associate/disassociate hot path shrinks to one RMW each. Association release is
+owned by RAII `association` objects, while `spawn` and `spawn_future` interact
+with the scope solely through `try_associate()` and `disassociate()`.
 
 ## Packed state word
 
@@ -620,9 +608,6 @@ State destruction deliberately moves the association out before destroying and
 deallocating the state, so the association is released only after allocator
 storage is no longer used.
 
-These consumers are unaffected by the packed-word redesign: they interact with
-the scope only through `try_associate()` / `disassociate()`.
-
 ## Attribution
 
 The packed state word design is adapted from stdexec (tag nvhpc-26.05), file
@@ -640,29 +625,18 @@ for bexec, referencing the algorithm by location.
    avoids reserved double-underscore identifiers.
 2. **Destructor leniency.** stdexec (and the C++26 contract it cites)
    terminates unless the word is exactly `0` or `closed_bit`, i.e. a drained
-   open (`2`) or closed (`3`) scope after use is a `std::terminate()`. bexec
-   has always permitted destroying a used-but-drained scope (via the old
-   `unused_` flag) and this implementation preserves that public behavior: the
-   rule is `count == 0 && !joining`. Do not "fix" this; changing it would be an
-   observable API change.
+   open (`2`) or closed (`3`) scope after use calls `std::terminate()`. bexec
+   permits destroying a used-but-drained scope as long as
+   `count == 0 && !joining`.
 3. **Overflow behavior.** `try_associate` fails cleanly at
-   `max_associations` (stdexec/spec behavior). The previous bexec
-   implementation asserted and could wrap; this implementation adopts the
-   stdexec rule, which is strictly safer and unobservable in practice.
-4. **Joiner stack protocol.** stdexec installs a `this` sentinel with the
-   single drain `exchange`; the previous bexec implementation drained with
-   `exchange(nullptr)` and covered late pushes with a post-push state re-check
-   plus a second `exchange(nullptr)` drain. This implementation adopts
-   stdexec's sentinel: exactly-once completion by construction, no re-check
-   pass, no second drain. The waiter node type is unchanged.
-5. **Memory orders.** The previous bexec implementation used `seq_cst`
-   everywhere; this implementation adopts stdexec's differentiated orders (see
-   the table). Both are correct; the differentiated orders remove fences from
-   the hot path, which is where the 23–39% gap is expected to be recovered.
+   `max_associations`, matching the stdexec/spec rule.
+4. **Joiner stack protocol.** bexec uses stdexec's `this` sentinel with a
+   single drain `exchange`, giving exactly-once completion by construction.
+5. **Memory orders.** Differentiated memory orders (see the table above) avoid
+   unnecessary `seq_cst` fences on the hot path.
 6. **Association object.** stdexec's `__association_t` wraps a
-   `std::unique_ptr` with a disassociating deleter; bexec keeps its own
-   `association` class with `scope_` pointer and `reset()`. Public API is
-   unchanged and untouched by this redesign.
+   `std::unique_ptr` with a disassociating deleter; bexec uses its own
+   `association` class with a `scope_` pointer and `reset()`.
 7. **Documentation correction.** stdexec's comment on the associate CAS's
    failure ordering states the failure-stronger/success-weaker rule inverted;
    the code is correct. This doc states the [atomics.order] rule correctly

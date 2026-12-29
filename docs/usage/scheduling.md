@@ -61,23 +61,15 @@ Typical lifecycle:
 
 ## `schedule(scheduler)`
 
-`bexec::schedule(scheduler)` is a standalone sender factory that calls
-`scheduler.schedule()` to create a sender that completes on the scheduler's
-execution context.
-
-The `bexec::scheduler` concept leaves the sender's completion channels open.
-As with any sender, its author chooses which arguments travel through
-`set_value` and which errors travel through `set_error`. For example, a
-`set_value(std::error_code)` completion passes the code to a downstream
-`then` even when the code is nonzero. Calling `schedule` directly preserves
-that contract.
+`bexec::schedule(scheduler)` creates a sender that completes on the scheduler's
+execution context by calling `scheduler.schedule()`.
 
 ```cpp
 bexec::run_loop loop;
 auto sched = loop.get_scheduler();
 
 auto s = bexec::schedule(sched) | bexec::then([] {
-    // This work runs when loop.run() drains the queue
+    // Runs when loop.run() drains the queue
     return 1;
 });
 
@@ -87,7 +79,7 @@ loop.finish();
 loop.run();
 ```
 
-Multiple `schedule` operations can be enqueued on the same `run_loop`:
+You can enqueue multiple operations onto the same `run_loop`:
 
 ```cpp
 auto first = bexec::schedule(sched) | bexec::then([] { return 1; });
@@ -101,11 +93,20 @@ loop.finish();
 loop.run();
 ```
 
-The queue links the operation objects themselves. Keep both objects alive
-until their receivers complete. In this example, their lifetimes extend
-through the call to `run()`.
+Because `run_loop`'s queue links the operation objects intrusively, keep both
+operation states alive until their receivers complete (here, through the end of
+`loop.run()`).
+
+The `bexec::scheduler` concept leaves a direct `schedule(sched)` sender's
+completion channels open: its author decides what arguments travel through
+`set_value` and `set_error`. For example, a custom scheduler that completes
+with `set_value(std::error_code)` passes that code straight to a downstream
+`then` even when the code is nonzero.
 
 ## `starts_on` and `on`
+
+When you already have a sender and want to control *where* it starts — or where
+its result is delivered — use `starts_on` and `on`.
 
 ```mermaid
 flowchart LR
@@ -124,66 +125,25 @@ flowchart LR
     end
 ```
 
-`starts_on`, `on` and a deferred [scope join](counting-scopes.md#join)
-consume the schedule sender internally. Each scheduling step follows the
-P2300 completion protocol. Only `set_value()` lets the step proceed.
-`set_error(E)` reports an error and `set_stopped()` reports cancellation.
-The sender may omit any channel it never uses.
-
-The constraints reject any value signature with arguments, including
-`set_value(std::error_code)`. This applies to the target scheduler and
-to the receiver's return scheduler. If your scheduler sends a status as
-data, wrap it in a scheduler whose `schedule()` adapts the sender according
-to your application's policy. For instance, the wrapper can send
-`set_value()` for a zero code, `set_error(ec)` for other codes and forward
-`set_stopped()`. The child sender remains free to send values of its own.
-
-`sender_in` checks the signatures of the scheduling step and the child in
-their respective environments. For `on` and a counting scope's `join()`,
-a signature query can omit the return scheduler. If the environment
-provides one, its schedule sender must also follow this protocol.
-`sender_to` additionally requires every step to connect to its actual
-receiver. A sender with signatures alone can participate in a signature
-query but cannot start a scheduling step.
-
-Scheduler handles and environments must be safe to copy and move without
-throwing when answering `get_env` and scheduler queries. These queries are
-`noexcept`. Creating or connecting a schedule sender may throw. The active
-step reports that failure through `set_error(std::exception_ptr)`.
-
 ### `starts_on`
 
-`starts_on(scheduler, sender)` starts the child on the target execution
-resource when `schedule(scheduler)` sends `set_value()`.
+`starts_on(scheduler, sender)` schedules onto `scheduler` first, and starts
+`sender` once `schedule(scheduler)` completes with `set_value()`.
 
 ```cpp
 auto s = bexec::starts_on(loop.get_scheduler(), bexec::just(7));
 ```
 
-The schedule sender sees the downstream environment. The child sees the target
-scheduler and inherits other queries, including the stop token. If scheduling
-fails or stops, the receiver gets that signal and the child never starts.
+The schedule step sees the downstream environment, while the child sees the
+target scheduler and inherits other queries (including the stop token). If
+scheduling fails or stops, the child never starts and the receiver receives
+that error or stopped signal directly.
 
 ### `on`
 
-`on(scheduler, sender)` starts the child through the target scheduler and
-schedules final delivery back through
+`on(scheduler, sender)` runs the child on `scheduler` (like `starts_on`), then
+transfers the result *back* onto the caller's scheduler via
 `get_scheduler(get_env(receiver))`.
-The stored result includes all completions available in the target environment.
-For instance, a future's registration error can enable an `upon_error` handler
-whose value type differs from the original success type.
-
-`starts_on` forwards child arguments directly. `on` stores values and errors
-until return scheduling completes. A borrowed `const T&` is copied directly
-into the operation's result slot. The receiver gets an rvalue reference to
-that copy. No intermediate move is needed, even if moving `T` could throw.
-
-Failures during source setup or value/error storage travel back as
-`std::exception_ptr`. If creating or connecting the return schedule throws,
-the current thread delivers that exception. A return schedule that completes
-with error or stopped replaces the stored result. The completion signatures
-for the receiver's environment include the return scheduler's error types.
-The receiver gets these errors directly, including any references.
 
 ```cpp
 bexec::run_loop target;
@@ -193,8 +153,42 @@ bexec::run_loop caller;
 auto s = bexec::on(target.get_scheduler(), bexec::just(1));
 ```
 
-Connecting an `on` sender is ill-formed when the receiver environment has no
-`get_scheduler` query.
+Connecting an `on` sender is ill-formed when the receiver's environment does
+not provide `get_scheduler`.
+
+Unlike `starts_on` (which forwards child arguments directly), `on` stores
+values and errors in its operation state until return scheduling completes:
+
+- A borrowed `const T&` is copied directly into the result slot and delivered
+  as an rvalue reference, without an intermediate move.
+- Failures during source setup or result storage travel back as
+  `std::exception_ptr`.
+- If creating or connecting the return schedule throws, the current thread
+  delivers that exception. A return schedule that completes with error or
+  stopped replaces the stored result, and its error types are included in the
+  receiver's completion signatures.
+- The stored result covers all completions possible in the target environment
+  (for example, a recovery handler enabled by a target-side error).
+
+### Scheduling Step Protocol
+
+`starts_on`, `on`, and deferred [scope joins](counting-scopes.md#join) consume
+schedule senders internally and require the standard P2300 completion contract:
+only `set_value()` lets the step proceed, `set_error(E)` reports failure, and
+`set_stopped()` reports cancellation.
+
+- Any value signature with arguments (such as `set_value(std::error_code)`) is
+  rejected for both the target scheduler and the return scheduler. If your
+  scheduler reports status as data, wrap it in a scheduler whose `schedule()`
+  maps success to `set_value()` and failure to `set_error(ec)`. Child senders
+  remain free to send any value types.
+- `sender_in` checks the scheduling step and child in their respective
+  environments (`on` and `scope.join()` allow omitting the return scheduler in
+  a signature query, but check it if provided). `sender_to` additionally
+  verifies that every step can connect.
+- `get_env` and scheduler queries are `noexcept`, so scheduler handles and
+  environments must copy/move without throwing. Creating or connecting a
+  schedule sender may throw and is reported via `set_error(std::exception_ptr)`.
 
 ## `sync_wait`
 

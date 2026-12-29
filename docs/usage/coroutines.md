@@ -65,23 +65,10 @@ struct promise_type : bexec::with_awaitable_senders<promise_type> {
 };
 ```
 
-The additional continuation members on `with_awaitable_senders` are not
-bexec-specific task conveniences. They follow the shape specified for
-[`execution::with_awaitable_senders` in P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html#exec.with.awaitable.senders):
-
-- `set_continuation` records the calling coroutine and installs a type-erased
-  stopped handler for its promise type;
-- `continuation` exposes that handle for normal symmetric transfer at final
-  suspend;
-- `unhandled_stopped` invokes the stopped handler so cancellation propagates to
-  the caller's promise without resuming the cancelled coroutine.
-
-This state is required for P2300-style stopped propagation across a coroutine
-call chain. A mixin containing only `await_transform` could await successful and
-error-completing senders, but each coroutine type would then need to implement
-its own stopped propagation protocol. P2300 specifies termination when no
-caller-side stopped handler exists; bexec expresses that invalid path using the
-project's debug-assert plus unreachable convention.
+The mixin also provides P2300-style continuation and stopped-propagation hooks
+(`set_continuation`, `continuation`, and `unhandled_stopped`) so cancellation
+propagates cleanly across a coroutine call chain without resuming cancelled
+frames. See [Design: Coroutines](../design/coroutines.md) for the internals.
 
 The receiver used by `sender_awaitable` exposes the promise environment through
 `get_env()`. A promise can therefore provide scheduler, stop-token, allocator,

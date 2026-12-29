@@ -9,13 +9,50 @@ satisfied.
 
 ## `when_all`
 
-`when_all(a, b, ...)` starts all child senders and completes after all started
-children have finished.
+`when_all(a, b, ...)` starts all child senders together and completes once
+every started child has finished. When all children succeed, their values are
+concatenated in argument order:
 
-### Execution Model
+```cpp
+auto result = bexec::this_thread::sync_wait(
+    bexec::when_all(bexec::just(1, 2), bexec::just(std::string{"ok"})));
 
-For example, cancellation can complete the last child inline. The group
-keeps the internal stop source alive until that request returns.
+// result has type std::optional<std::tuple<int, int, std::string>>
+// *result == std::tuple{1, 2, "ok"}
+```
+
+With a scheduler such as `run_loop`:
+
+```cpp
+bexec::run_loop loop;
+auto sched = loop.get_scheduler();
+
+auto a = bexec::schedule(sched) | bexec::then([] {});
+auto b = bexec::schedule(sched) | bexec::then([] {});
+
+auto op = bexec::connect(bexec::when_all(std::move(a), std::move(b)), receiver{});
+bexec::start(op);
+loop.finish();
+loop.run();
+```
+
+### `when_all` vs `when_all_with_variant`
+
+Plain `when_all` requires each child sender to have at most one value
+completion alternative. If any child can succeed with more than one value
+shape, use `when_all_with_variant`, which wraps each child in `into_variant`
+before joining:
+
+```cpp
+auto s = bexec::when_all_with_variant(maybe_int_or_string(), bexec::just(3));
+```
+
+### Error and Stopped Handling
+
+The first child to report an error or stopped decides the group's outcome and
+requests stop on the group's internal stop source so sibling branches can
+cancel cooperatively. The group waits for all children — and any in-progress
+external stop forwarding — before delivering the final signal:
 
 ```mermaid
 sequenceDiagram
@@ -38,69 +75,33 @@ sequenceDiagram
     Note over Out: May destroy the operation now
 ```
 
-### Basic Usage
+Key details:
 
-```cpp
-bexec::run_loop loop;
-auto sched = loop.get_scheduler();
-
-auto a = bexec::schedule(sched) | bexec::then([] {});
-auto b = bexec::schedule(sched) | bexec::then([] {});
-
-auto op = bexec::connect(bexec::when_all(std::move(a), std::move(b)), receiver{});
-bexec::start(op);
-loop.finish();
-loop.run();
-```
-
-### All-Success Completion
-
-All-success completion sends concatenated child values in argument order:
-
-```cpp
-auto result = bexec::this_thread::sync_wait(
-    bexec::when_all(bexec::just(1, 2), bexec::just(std::string{"ok"})));
-
-// result has type std::optional<std::tuple<int, int, std::string>>
-// result contains tuple{1, 2, "ok"}
-```
-
-### Error and Stopped Handling
-
-The first child to report an error or stopped decides the result. It requests
-stop through the group's internal stop source. The group waits for all
-children and any in-progress forwarding of an external stop before delivery.
-The group stores the winning error in its operation state until the last
-arrival. A borrowed `const E&` therefore becomes an owned `E` and is
-delivered as an rvalue. If storage throws, the group delivers the exception
-through `set_error(std::exception_ptr)`. A `std::monostate` error is a
-regular error and still triggers exactly one call to `set_error`.
-
-The receiver only needs the completion functions advertised for its
-environment. For example, `when_all(just(1))` with an empty environment
-only calls `set_value(int)`.
-
-If registering the downstream stop callback throws, no children start and the
-receiver gets `set_error(std::exception_ptr)`. A failed child connection
-counts as one arrival. The remaining children still start and can observe
-the group's stop request.
-
-Children may [query the same receiver concurrently](environments.md#concurrent-queries).
+- The winning error is stored in the operation state until the last arrival
+  (a borrowed `const E&` becomes an owned `E` delivered as an rvalue; a
+  `std::monostate` error is still a regular error). If storing it throws, the
+  group delivers `set_error(std::exception_ptr)`.
+- If registering the downstream stop callback throws, no children start and
+  the receiver gets `set_error(std::exception_ptr)`. A failed child connection
+  counts as one arrival; remaining children still start and observe the stop
+  request.
+- The receiver only needs completion handlers advertised for its environment
+  (e.g., `when_all(just(1))` with an empty environment only calls
+  `set_value(int)`).
+- Children may [query the same receiver concurrently](environments.md#concurrent-queries).
 
 ### When the group can report an exception
 
-`when_all` preserves each child's error types in owned form. For a group
-`G`, `completion_signatures_of_t<G>` also includes
-`set_error_t(std::exception_ptr)` if the group can throw while storing
-child results or moving the stored values into the final tuple.
+`when_all` preserves each child's error types in owned form. For a group `G`,
+`completion_signatures_of_t<G>` also includes `set_error_t(std::exception_ptr)`
+if the group can throw while storing child results or moving stored values into
+the final tuple.
 
-`completion_signatures_of_t<G, Env>` additionally checks callback
-registration against the downstream stop token in `Env`. Each child sees
-the group's own stop token in `env_with_stop_token<Env>`. The group checks
-the child's signatures, storage and connection in that environment.
-Potentially throwing registration or connection adds the exception channel.
-The same rules apply to `inplace_stop_token`, a scope's combined token and
-custom tokens.
+`completion_signatures_of_t<G, Env>` additionally checks stop-callback
+registration against the downstream stop token in `Env`, and checks each child's
+signatures, storage, and connection in `env_with_stop_token<Env>`. Potentially
+throwing registration or connection adds the exception channel — uniformly for
+`inplace_stop_token`, a scope's combined token, and custom tokens.
 
 ```cpp
 using group = decltype(bexec::when_all(bexec::just()));
@@ -109,48 +110,44 @@ static_assert(std::same_as<bexec::error_types_of_t<group, env>,
                            bexec::type_list<>>);
 ```
 
-Here the callback and the child connection are both nonthrowing. Replacing
-`just()` with a child whose `connect` can throw adds `std::exception_ptr`
-even if the child itself only declares `set_value()`.
-
-### `when_all` vs `when_all_with_variant`
-
-Plain `when_all` requires each child sender to have at most one value completion
-alternative. Use `when_all_with_variant` for senders with multiple value
-alternatives:
-
-```cpp
-auto s = bexec::when_all_with_variant(maybe_int_or_string(), bexec::just(3));
-```
-
-`when_all_with_variant` applies `into_variant` to each child before passing to
-`when_all`.
+Here both callback registration and child connection are nonthrowing. Replacing
+`just()` with a child whose `connect` can throw adds `std::exception_ptr` even
+if the child itself only declares `set_value()`.
 
 ### Limitations
 
-`when_all()` and `when_all_with_variant()` with zero senders are ill-formed.
-
-The single-value restriction also applies in the child environment. If the
-environment introduces extra alternatives, `sender_in` is false for the
-plain group. Use `when_all_with_variant` for those children.
-
-A child whose `connect` depends on the exact receiver type must still
-connect without throwing if the group's error set omits `std::exception_ptr`.
-The downstream receiver must be nothrow move-constructible. A receiver with
-a potentially throwing move fails the `sender_to` check.
+- `when_all()` and `when_all_with_variant()` with zero senders are ill-formed.
+- The single-value restriction also applies in the child environment; if the
+  environment introduces extra value alternatives, `sender_in` is `false` for
+  plain `when_all` (use `when_all_with_variant`).
+- A child whose `connect` depends on the exact receiver type must still connect
+  without throwing if the group's error set omits `std::exception_ptr`.
+- The downstream receiver must be nothrow move-constructible (otherwise
+  `sender_to` is `false`).
 
 ## `repeat_until`
 
-`repeat_until(factory, predicate)` connects a fresh child operation on each
-iteration. Both callables are stored by value and invoked as lvalues without
-arguments. The factory must return a sender. A reference result goes directly
-to `connect` with its original value category. Keep a borrowed sender alive for
-as long as its operations require it.
+`repeat_until(factory, predicate)` runs a sender repeatedly until `predicate()`
+returns `true`, forwarding the last iteration's value to the downstream
+receiver:
 
-After each successful child completion the loop evaluates the predicate.
-Its result must support conversion to `bool`, including explicit conversion.
-When true, the loop forwards the most recent value with `set_value(args...)`.
-A throwing predicate or conversion uses `set_error(std::exception_ptr)`.
+```cpp
+int count = 0;
+
+auto repeated = bexec::repeat_until(
+    [&] {
+        return bexec::just(++count);
+    },
+    [&] { return count == 10; });
+
+auto op = bexec::connect(std::move(repeated), receiver{});
+bexec::start(op);
+// After 10 iterations, receiver receives set_value(10)
+```
+
+Passing a **factory** rather than a single sender is intentional: each
+iteration connects a fresh operation state, which works for move-only senders
+and avoids restarting an already-used operation state.
 
 ### Execution Model
 
@@ -174,55 +171,30 @@ flowchart TD
     START_CHILD -.->|stopped| STOPPED
 ```
 
-```cpp
-int count = 0;
+Each iteration waits for both `start(child_op)` to return and the child to
+store its completion before deciding what comes next. That way, synchronous
+completions continue iteratively in the existing loop with bounded stack depth,
+while asynchronous completions resume on whichever thread completes the child.
 
-auto repeated = bexec::repeat_until(
-    [&] {
-        return bexec::just(++count);
-    },
-    [&] { return count == 10; });
+### Callables, Errors, and Cancellation
 
-auto op = bexec::connect(std::move(repeated), receiver{});
-bexec::start(op);
-// After 10 iterations, receiver receives set_value(10)
-```
-
-### Design Notes
-
-Child values are stored until the predicate decides whether the loop is done. If
-the predicate returns `true`, the stored value from that iteration is forwarded
-to the downstream receiver. The factory form is intentional: it avoids
-restarting the same operation state (which would be invalid for many senders),
-and works for move-only senders.
-
-Each iteration waits for two events. The call to `start(child_op)` must return
-and the child must store its completion. The first arrival advances the epoch.
-The second processes the result. An inline callback therefore leaves the next
-iteration to the existing loop, keeping stack use bounded. If `start` returns
-first, the later callback can continue the loop on its own thread.
-
-### Error and Stop Propagation
-
-The child sees the downstream environment. Its error and stopped completions
-skip the predicate. The loop constructs values and errors directly in the
-operation's result slot. A borrowed object needs one copy into the slot.
-Delivery passes an rvalue reference to that object without an intermediate
-move. This also applies to errors that depend on the environment, such as a
-future failing to register a stop callback.
-The loop also checks cancellation before each iteration.
-
-Constructing the sender and connecting the outer loop only store the
-factory, predicate and receiver. Their constructors determine whether these
-steps are `noexcept`. Connecting a const loop copies the factory and predicate
-directly into the operation.
-
-Each iteration creates and connects its child after `start()`. A potentially
-throwing child connection adds `set_error(std::exception_ptr)` even when
-the factory itself is `noexcept`. The loop reuses that channel if the child
-already declares it. Metadata uses the downstream environment. A child
-whose actual receiver makes `connect` potentially throwing must have an
-exception channel in that environment, or compilation fails.
+- Both `factory` and `predicate` are stored by value and invoked as lvalues
+  with no arguments. If `factory` returns a reference to a sender, keep that
+  sender alive while its operation runs.
+- `predicate()` must be convertible to `bool` (including explicit conversion).
+  A throwing predicate or conversion delivers `set_error(std::exception_ptr)`.
+- The child sees the downstream environment. Child error and stopped
+  completions skip the predicate and propagate immediately; cancellation is
+  also checked before each iteration.
+- Values and errors are constructed directly in the operation's result slot
+  (one copy for borrowed values, delivered as an rvalue without an extra move).
+- Constructing the outer sender and connecting it only store `factory`,
+  `predicate`, and the receiver (connecting a const loop copies `factory` and
+  `predicate` directly). Each child is created and connected after `start()`,
+  so a potentially throwing child connection adds
+  `set_error(std::exception_ptr)` even when `factory` is `noexcept`. If the
+  child's actual receiver makes `connect` potentially throwing, that exception
+  channel must be present in the downstream environment.
 
 ---
 

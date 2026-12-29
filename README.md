@@ -190,8 +190,7 @@ bexec intentionally stays compact:
   `scheduler.schedule()`, `op.start()`, and `noexcept` terminal members on
   receivers (`set_value`, `set_error`, `set_stopped`).
 - It omits domains, bulk execution, `let_async_scope`, advanced scheduler
-  properties, ABI-stable boundaries, the nonstandard `bexec::sync_wait` alias,
-  and the `on(sender, scheduler)` overload.
+  properties, and ABI-stable boundaries.
 - `starts_on`, `on`, and deferred scope joins follow the standard empty-value
   completion contract (`set_value()`) for scheduling steps. Direct
   `schedule(sched)` calls preserve whatever payload the scheduler sends.

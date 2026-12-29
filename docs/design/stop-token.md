@@ -28,12 +28,12 @@ Threading guarantees:
 Callbacks are expected not to throw. Every invocation path is `noexcept`; if a
 callback throws, the implementation terminates.
 
-## Why remove the mutex
+## Design Rationale: Mutex-Free Fused State
 
-The previous design guarded the callback list with a `std::mutex`. On a
-physical-machine benchmark (i9-13900H, GCC 16.2.1, `-O3`), the *uncontended*
-mutex fast path alone consumed 39–43% of iteration time in the stop-token
-cases:
+An earlier `std::mutex`-guarded callback list spent 39–43% of iteration time on
+uncontended mutex lock/unlock traffic alone in stop-token benchmarks (and ~25%
+in `when_all.just_1`, which registers one stop callback per child), measured on
+an i9-13900H (GCC 16.2.1, `-O3`):
 
 | Case                        | Mutex lock calls / iter | Lock share of iteration |
 |-----------------------------|-------------------------|-------------------------|
@@ -42,17 +42,10 @@ cases:
 | `stop_token.callback_fired` | 5                       | 41%                     |
 | `stop_token.callback_fired_8` | 26                    | 39%                     |
 
-A calibrated uncontended `pthread_mutex_lock+unlock` pair costs 2.32 ns, while
-stdexec's equivalent protocol uses zero mutexes (zero `pthread_mutex` calls
-across all 54 benchmark case pairs). Removing the
-mutex also removes the registration-path lock traffic seen in
-`when_all.just_1` (~25% of iteration time), which registers one stop callback
-per child.
-
-Goal: no mutex anywhere on the stop-token path. The hot read
-`stop_requested()` stays lock-free. Registration and unregistration remain
-blocking operations, but they block on a spinlock fused into the same atomic
-word as the stop flag — never on a futex.
+To eliminate mutex and futex overhead on the stop-token path, bexec fuses a
+spinlock bit and the stop-requested bit into a single atomic byte. The hot read
+`stop_requested()` stays lock-free (one acquire load), while registration and
+unregistration synchronize on that fused state word without any `std::mutex`.
 
 ## Public API
 
@@ -658,47 +651,23 @@ Mechanism map into the reference file:
 
 ## Deviations from the stdexec protocol
 
-- **D1 — `request_stop()` return convention.** The reference snapshot returns
-  `true` on the already-requested early-out (`:255-256`) and `false` after
-  draining (`:286`) — inverted relative to `[stopsource.inplace]`. bexec
-  implements the standard convention and its existing behavior: the call that
-  performs the claim returns `true`, all others return `false`. An implementer
-  following the reference file's control flow must invert those two returns.
+- **D1 — `request_stop()` return convention.** The stdexec reference snapshot
+  returns `true` on the already-requested early-out (`:255-256`) and `false`
+  after draining (`:286`) — inverted relative to `[stopsource.inplace]`. bexec
+  follows the standard convention: the call that performs the claim returns
+  `true`, and all others return `false`.
 - **D2 — `removed_during_callback` set under the lock.** stdexec writes the
   pointer after opening the lock (`:271-272`); bexec writes it before the
   `state.store(1)`. Invariant I3 (notifying-thread-only access) makes both
-  correct; doing it under the lock is cheaper to verify and costs nothing.
-- **D3 — naming and layout.** bexec snake_case: `head` vs `__callbacks_`,
-  `requester_thread` vs `__notifying_thread_`, `completed` vs
+  correct; doing it under the lock is easier to verify and costs nothing.
+- **D3 — naming and layout.** bexec uses `snake_case`: `head` vs
+  `__callbacks_`, `requester_thread` vs `__notifying_thread_`, `completed` vs
   `__callback_completed_`, `removed_during_callback` vs
   `__removed_during_callback_`. The token stores `detail::stop_state*` rather
   than `inplace_stop_source const*` (the state is a direct member of the
-  source; keeps the public API and ABI frozen). The record carries no
-  back-pointer to the source or the callback object; the callback keeps
-  `state_` and `owned_record::owner` as today. The record drops the old
-  `state`/`executing` fields entirely.
-- **D4 — no `stop_possible()`.** stdexec's token exposes it (`:185-189`);
-  bexec's public API is frozen and does not add it.
-- **D5 — state word width.** `uint8_t` kept as in stdexec; a single-byte CAS
+  source). The record carries no back-pointer to the source or the callback
+  object; the callback keeps `state_` and `owned_record::owner`.
+- **D4 — no `stop_possible()`.** stdexec's token exposes `stop_possible()`
+  (`:185-189`); bexec keeps its token surface minimal and omits it.
+- **D5 — state word width.** `uint8_t` is used as in stdexec; a single-byte CAS
   is the cheapest RMW on all supported ISAs and two bits suffice.
-
-## Changes from the previous bexec design
-
-For the implementer's diff against the current `include/bexec/stop_token.hpp`:
-
-- `std::mutex` removed entirely; `<mutex>` no longer included. The state word
-  replaces `{mutex, requested}`; `head` stays a plain pointer.
-- `stop_requested()` (source and token) unchanged in behavior: still one
-  acquire load, now of the fused word (`state & 1`).
-- `request_stop()`: the `exchange(true)` + `unique_lock` pair becomes one
-  fused claim CAS; the per-callback `unlock/lock` mutex traffic becomes
-  release-store / CAS-acquire pairs; callbacks run with the lock open.
-- Registration: `lock_guard` + push becomes a claim CAS + plain push +
-  release store. Inline-fire behavior unchanged.
-- Unregistration: `unique_lock` + `executing.wait()` (a futex under the hood)
-  becomes spinlock + `prev_ptr` check + spin on `completed`;
-  `destroyed` is renamed `removed_during_callback`; the unlink head
-  special case is replaced by the `prev_ptr` trick.
-- `requester_thread` is now written under the lock (previously written
-  before locking the mutex).
-- The source destructor checks the registration lifetime contract in debug builds.
